@@ -22,6 +22,7 @@ public class GameTest {
         townHallTests();
         roadTests();
         waveNestTests();
+        aiRangeTests();
         animalTests();
         expeditionTests();
         eraTests();
@@ -290,7 +291,7 @@ public class GameTest {
             sd.x = v.x + 6f; sd.y = v.y;
             g.seeds.add(sd);
             g.food = 100f;
-            v.jobState = 0; v.targetSeed = null; v.targetTree = null; v.targetBerry = null; v.workB = null;
+            v.jobState = 3; v.targetSeed = sd; v.targetTree = null; v.targetBerry = null; v.workB = null;
             int beforeTrees = g.trees.size();
             boolean planted = false;
             for (int i = 0; i < 160 && !planted; i++) {
@@ -441,23 +442,29 @@ public class GameTest {
                 if (dist(cx, cy, g.portalX[i], g.portalY[i]) < 60f) roadToPortal = true;
         }
         check(!roadToPortal, "土路不再直接修到僵尸墓地");
-        check(g.roadCount >= 0, "有土路网格");
+        check(g.roadCount > 0, "有土路网格");
         check(Game.ROAD_SPEED > 1.2f, "土路加速倍率 " + Game.ROAD_SPEED);
-        // 找里面一格 road 或直接手动标记
-        int before = g.roadCount;
+        // 修路不再偷偷扣木材：清空人类后土路仍会延伸，木材数量不变
+        g.humans.clear();
         g.materials = 100f;
         g.roadTimer = 0f;
-        boolean changed = false;
-        for (int i = 0; i < 20 && !changed; i++) {
-            g.update(0.05f);
-            if (g.roadCount > before) changed = true;
+        int before = g.roadCount;
+        for (int i = 0; i < 20 && g.roadCount == before; i++) {
             g.roadTimer = 0f;
+            g.update(0.05f);
         }
-        check(changed || g.roadCount == before, "村民修路逻辑可运行（" + g.roadCount + " 格）");
-        g.materials = 0f;
-        int cnt = g.roadCount;
-        for (int i = 0; i < 20; i++) { g.roadTimer = 0f; g.update(0.05f); }
-        check(g.roadCount == cnt, "没木材不修路");
+        check(g.roadCount > before, "村民修路逻辑可运行（" + g.roadCount + " 格）");
+        check(Math.abs(g.materials - 100f) < 0.01f, "修路不再偷偷消耗木材");
+        Game g2 = started(12345L);
+        g2.humans.clear();
+        g2.materials = 0f;
+        g2.roadTimer = 0f;
+        int cnt = g2.roadCount;
+        for (int i = 0; i < 20 && g2.roadCount == cnt; i++) {
+            g2.roadTimer = 0f;
+            g2.update(0.05f);
+        }
+        check(g2.roadCount > cnt, "0 木材也能修土路");
     }
 
     static void waveNestTests() {
@@ -519,6 +526,63 @@ public class GameTest {
         }
         check(hasBase && hasFarmBase && hasTowerBase && hasBarracksBase,
                 "原底部四种建筑（民居/农田/箭塔/兵营）都在六边形轮盘里");
+    }
+
+    static void aiRangeTests() {
+        section("索敌范围：村民持续砍树、士兵/僵尸不跨图冲锋");
+        // 1) 长时间挂机（不建造、不操作）：没有僵尸靠近时木材只增不减，村民后期还在砍树
+        Game g = started(12345L);
+        float lastWood = g.materials;
+        float woodAt60 = -1f;
+        boolean woodDropped = false;
+        for (int step = 0; step < 150 * 20; step++) {
+            g.update(0.05f);
+            if (g.materials < lastWood - 0.001f) woodDropped = true;
+            lastWood = g.materials;
+            if (step == 60 * 20) woodAt60 = g.materials;
+        }
+        check(!woodDropped, "不建造时木材不会莫名减少（修路不再扣木材）");
+        check(woodAt60 > 0f && g.materials > woodAt60 + 5f,
+                "村民后期仍在砍树（" + (int) woodAt60 + " → " + (int) g.materials + " 木材）");
+        // 2) 远处聚落的僵尸不会跨图冲到殖民地和村民身边
+        boolean zombieNearHome = false, zombieLeashed = true;
+        for (Game.Zombie z : g.zombies) {
+            if (!z.alive) continue;
+            if (dist(z.x, z.y, g.townHallX, g.townHallY) < 300f) zombieNearHome = true;
+            if (dist(z.x, z.y, z.homeX, z.homeY) > Game.ZOMBIE_LEASH + 1f) zombieLeashed = false;
+        }
+        check(!zombieNearHome, "僵尸不会从远处聚落一路冲到殖民地");
+        check(zombieLeashed, "僵尸被拴在自己的聚落附近");
+        // 3) 士兵不会为了远处僵尸冲锋：只在哨位附近防御
+        Game g2 = started(12345L);
+        Game.Human soldier = null;
+        for (Game.Human h : g2.humans) if (h.type == Game.H_SOLDIER) { soldier = h; break; }
+        check(soldier != null, "有士兵");
+        // 找一块同大陆、离殖民地 > 500 的陆地放一只僵尸
+        float farX = -1f, farY = -1f;
+        for (int r = 1; r < g2.world.rows - 1 && farX < 0; r++) for (int c = 1; c < g2.world.cols - 1; c++) {
+            float wx = (c + 0.5f) * World.TILE, wy = (r + 0.5f) * World.TILE;
+            if (g2.world.continentAt(wx, wy) != 0) continue;
+            if (!g2.world.isWalkable(wx, wy)) continue;
+            byte t = g2.world.terrainAt(wx, wy);
+            if (t == World.RIVER || t == World.ROCK) continue;
+            if (dist(wx, wy, g2.townHallX, g2.townHallY) > 500f) { farX = wx; farY = wy; break; }
+        }
+        check(farX > 0f, "找到远处陆地");
+        if (soldier != null && farX > 0f) {
+            Game.Zombie farZ = g2.spawnZombieAt(Game.Z_WALKER, farX, farY, 1, 0, 1);
+            for (int i = 0; i < 8 * 20; i++) g2.update(0.05f);
+            check(farZ.alive && dist(soldier.x, soldier.y, g2.townHallX, g2.townHallY) < 260f,
+                    "士兵不会冲向远处的僵尸");
+            // 4) 但僵尸真的靠近市政厅时，士兵会就地迎战
+            Game.Zombie near = g2.spawnZombieAt(Game.Z_WALKER, g2.townHallX + 70f, g2.townHallY + 10f, 1, 0, 1);
+            boolean fought = false;
+            for (int i = 0; i < 10 * 20 && !fought; i++) {
+                g2.update(0.05f);
+                if (!near.alive) fought = true;
+            }
+            check(fought, "僵尸靠近市政厅时士兵会迎战击杀");
+        }
     }
 
     static void animalTests() {
@@ -634,6 +698,9 @@ public class GameTest {
         section("挂机不失败");
         Game g = started(12345L);
         g.decor.clear();
+        // 僵尸聚落离得远，正常挂机不会被远处僵尸冲家；这里把一批僵尸直接放到市政厅旁，模拟“不防守”
+        float tx0 = g.townHallX, ty0 = g.townHallY;
+        for (int i = 0; i < 8; i++) g.spawnZombieAt(Game.Z_BRUTE, tx0 + 30f + i * 7f, ty0 + 36f, 1, 0, 2);
         boolean bad = false;
         for (int i = 0; i < 240 * 20; i++) {
             g.update(0.05f);

@@ -53,10 +53,16 @@ public class Game {
     public static final float[] Z_RADIUS = {11f, 10f, 16f, 11f};
     public static final float[] Z_SPRITE_H = {34f, 33f, 52f, 34f};
     public static final int MAX_ZOMBIES = 64;
+    /** 僵尸只守在自己的聚落附近：索敌/追击半径，超过就回巢（不再全图追杀） */
+    public static final float ZOMBIE_SIGHT = 230f;
+    public static final float ZOMBIE_LEASH = 320f;
 
     // ================== 人类 ==================
     public static final int H_VILLAGER = 0, H_SOLDIER = 1, H_HUNTER = 2;
     public static final float[] H_SPRITE_H = {32f, 34f, 34f};
+    /** 士兵只守在自己的哨位（兵营/市政厅或玩家点的集结点）附近，不跨地图冲锋 */
+    public static final float SOLDIER_SIGHT = 250f;
+    public static final float SOLDIER_LEASH = 190f;
 
     // ================== 动物 ==================
     public static final int A_DEER = 0, A_BOAR = 1, A_RABBIT = 2, A_COW = 3, A_SHEEP = 4, A_CHICKEN = 5;
@@ -93,6 +99,7 @@ public class Game {
         public boolean alive = true;
         public float animT;
         public int continent;
+        public float avoidUntil;   // 暂时不可达/走不到，村民会忽略到该时刻
         public float attackY() { return y - B_RADIUS[type] * 0.35f; }
         public float centerY() { return y - B_SPRITE_H[type] * 0.5f; }
     }
@@ -107,17 +114,20 @@ public class Game {
         public boolean falling;
         public float fallT;
         public float hurtFlash;
+        public float avoidUntil;   // 暂时走不到，村民先换棵树
     }
 
     /** 掉在地上的种子，村民会捡走并种成树苗 */
     public static class Seed {
         public float x, y;
         public boolean alive = true;
+        public float avoidUntil;
     }
 
     public static class Zombie {
         public int type, variant, continent, level = 1;
         public float x, y, hp, maxHp;
+        public float homeX, homeY;
         public float speed, dmg, attackRange, attackInterval, cooldown;
         public float radius, retarget, hitFlash, attackAnim, facing = 1f, animPhase;
         public float vx, vy;
@@ -146,6 +156,8 @@ public class Game {
         public int jobState = 0;
         public float workTimer;
         public float plantX, plantY;
+        // 防卡死：走向目标时一段时间内没位移就放弃该目标
+        public float stuckTime, stuckX, stuckY;
     }
 
     /** 野果丛：村民采浆果获取食物，过一会儿会重新结果 */
@@ -153,6 +165,7 @@ public class Game {
         public float x, y;
         public float regen = 0f;
         public boolean alive = true;
+        public float avoidUntil;
     }
 
     public static class Animal {
@@ -1146,6 +1159,7 @@ public class Game {
         z.attackRange = Z_RANGE[type];
         z.radius = Z_RADIUS[type];
         z.x = x; z.y = y;
+        z.homeX = x; z.homeY = y;
         z.cooldown = rng.nextFloat() * 0.6f;
         z.retarget = rng.nextFloat() * 0.4f;
         z.animPhase = rng.nextFloat() * 6.28f;
@@ -1264,7 +1278,7 @@ public class Game {
     private void updateRoads(float dt) {
         if (road == null) return;
         if (roadCount >= MAX_ROAD_CELLS) return;
-        if (materials < 2f) return;
+        // 土路是村民自发修的，不消耗木材（之前每 2~4 秒偷偷扣 1 木材，玩家看不到原因）
         roadTimer -= dt;
         if (roadTimer > 0f) return;
         roadTimer = 2.4f + rng.nextFloat() * 1.4f;
@@ -1297,7 +1311,6 @@ public class Game {
         if (ter == World.RIVER) world.setTerrainCell(bc, br, World.BRIDGE);
         road[bestIdx] = 1;
         roadCount++;
-        materials = Math.max(0f, materials - 1f);
         roadEvents.add(new int[]{bc, br});
         addDust(bc * World.TILE + 12f, br * World.TILE + 12f, 2);
     }
@@ -1438,6 +1451,18 @@ public class Game {
         return false;
     }
 
+    /** 直线路径上是否没有海水阻挡（村民/士兵没有寻路，用来过滤隔海的无效目标） */
+    private boolean walkableLine(float x0, float y0, float x1, float y1) {
+        float dx = x1 - x0, dy = y1 - y0;
+        float d = (float) Math.sqrt(dx * dx + dy * dy);
+        int steps = Math.max(1, (int) (d / 8f));
+        for (int i = 1; i <= steps; i++) {
+            float t = i / (float) steps;
+            if (!world.isWalkable(x0 + dx * t, y0 + dy * t)) return false;
+        }
+        return true;
+    }
+
     private boolean moveZombie(Zombie z, float dx, float dy) {
         float nx = z.x + dx, ny = z.y + dy;
         nx = clamp(nx, 6f, worldW - 6f);
@@ -1450,14 +1475,32 @@ public class Game {
 
     private void updateSoldier(Human h, float dt) {
         float speedMul = humanSpeedMul(h.x, h.y);
+        // 哨位：玩家设了集结点就守集结点，否则守自己的兵营/市政厅
+        float postX = h.homeX, postY = h.homeY + (h.home != null ? 14f : 0f);
+        if (hasRally && world.continentAt(rallyX, rallyY) == h.continent) { postX = rallyX; postY = rallyY; }
         h.retarget -= dt;
-        if (h.target != null && (!h.target.alive || dist(h.x, h.y, h.target.x, h.target.y) > 420f)) {
-            h.target = null;
+        if (h.target != null) {
+            Zombie z = h.target;
+            if (!z.alive
+                    || dist(h.x, h.y, z.x, z.y) > 380f
+                    || dist(postX, postY, z.x, z.y) > SOLDIER_SIGHT + 40f
+                    || dist(postX, postY, h.x, h.y) > SOLDIER_LEASH + 40f) {
+                h.target = null; // 目标离哨位太远：不追，回去守家
+            }
         }
         if (h.retarget <= 0f) {
             h.retarget = 0.35f + rng.nextFloat() * 0.15f;
-            Zombie z = nearestZombie(h.x, h.y, 300f, h.continent);
-            if (z != null) h.target = z;
+            h.target = null;
+            if (dist(postX, postY, h.x, h.y) <= SOLDIER_LEASH + 20f) {
+                float bestD = Float.MAX_VALUE;
+                for (Zombie z : zombies) {
+                    if (!z.alive || z.continent != h.continent) continue;
+                    if (dist(postX, postY, z.x, z.y) > SOLDIER_SIGHT) continue;
+                    float d = dist(h.x, h.y, z.x, z.y);
+                    if (d > SOLDIER_SIGHT * 1.3f) continue;
+                    if (d < bestD) { bestD = d; h.target = z; }
+                }
+            }
         }
         if (h.target != null) {
             Zombie z = h.target;
@@ -1467,7 +1510,14 @@ public class Game {
             float reach = 15f + z.radius;
             if (d > reach) {
                 float step = Math.min(h.speed * speedMul * dt, d - reach);
-                if (d > 0.001f) moveHuman(h, dx / d * step, dy / d * step);
+                if (d > 0.001f) {
+                    float nx = h.x + dx / d * step, ny = h.y + dy / d * step;
+                    if (dist(nx, ny, postX, postY) <= SOLDIER_LEASH) {
+                        moveHuman(h, dx / d * step, dy / d * step);
+                    } else {
+                        h.target = null;
+                    }
+                }
             } else if (h.cooldown <= 0f) {
                 h.cooldown = h.attackInterval;
                 h.attackAnim = 0.2f;
@@ -1571,13 +1621,27 @@ public class Game {
             h.facing = dx < 0 ? -1f : 1f;
             return;
         }
+        // 村民没有寻路，可能卡在水边/岩石旁一直走不到目标：1.4 秒几乎没位移就放弃目标并记入黑名单
+        int js = h.jobState;
+        if (js == 1 || js == 3 || js == 4 || js == 5 || js == 7) {
+            if (h.stuckTime <= 0f) { h.stuckX = h.x; h.stuckY = h.y; }
+            h.stuckTime += dt;
+            if (h.stuckTime >= 1.4f) {
+                boolean stuck = dist(h.x, h.y, h.stuckX, h.stuckY) < 5f;
+                h.stuckTime = 0.0001f;
+                h.stuckX = h.x; h.stuckY = h.y;
+                if (stuck) { abandonVillagerJob(h); return; }
+            }
+        } else {
+            h.stuckTime = 0f;
+        }
         switch (h.jobState) {
             case 0:
                 chooseVillagerJob(h);
                 break;
             case 1: { // 走向树
                 Tree t = h.targetTree;
-                if (t == null || !t.alive || t.falling || t.grow < TREE_GROW_TIME) { h.jobState = 0; break; }
+                if (t == null || !t.alive || t.falling || t.grow < TREE_GROW_TIME || t.avoidUntil > gameTime) { h.jobState = 0; break; }
                 float dx = t.x - h.x, dy = t.y - h.y;
                 float d = (float) Math.sqrt(dx * dx + dy * dy);
                 h.facing = dx < 0 ? -1f : 1f;
@@ -1617,7 +1681,7 @@ public class Game {
             }
             case 3: { // 走向种子
                 Seed sd = h.targetSeed;
-                if (sd == null || !sd.alive) { h.jobState = 0; break; }
+                if (sd == null || !sd.alive || sd.avoidUntil > gameTime) { h.jobState = 0; break; }
                 float dx = sd.x - h.x, dy = sd.y - h.y;
                 float d = (float) Math.sqrt(dx * dx + dy * dy);
                 h.facing = dx < 0 ? -1f : 1f;
@@ -1628,14 +1692,21 @@ public class Game {
                     sd.alive = false;
                     h.targetSeed = null;
                     float px = -1, py = -1;
-                    for (int i = 0; i < 60; i++) {
-                        float a = rng.nextFloat() * 6.2832f;
-                        float rr = 26f + rng.nextFloat() * 110f;
-                        float xx = sd.x + (float) Math.cos(a) * rr;
-                        float yy = sd.y + (float) Math.sin(a) * rr;
-                        if (canPlantTree(xx, yy)) { px = xx; py = yy; break; }
+                    // 优先找离村民最近、并且直线走得到的种植点（原来随机找 26~136 外的点，常被水挡住而卡死）
+                    float bestPD = Float.MAX_VALUE;
+                    for (int ring = 0; ring < 11 && px < 0f; ring++) {
+                        float rr = 12f + ring * 8f;
+                        for (int k = 0; k < 12; k++) {
+                            float a = (float) (k * Math.PI * 2.0 / 12.0) + ring * 0.37f;
+                            float xx = sd.x + (float) Math.cos(a) * rr;
+                            float yy = sd.y + (float) Math.sin(a) * rr;
+                            if (!canPlantTree(xx, yy)) continue;
+                            if (!walkableLine(h.x, h.y, xx, yy)) continue;
+                            float dd = dist(h.x, h.y, xx, yy);
+                            if (dd < bestPD) { bestPD = dd; px = xx; py = yy; }
+                        }
                     }
-                    if (px < 0f && canPlantTree(sd.x, sd.y)) { px = sd.x; py = sd.y; }
+                    if (px < 0f && canPlantTree(sd.x, sd.y) && walkableLine(h.x, h.y, sd.x, sd.y)) { px = sd.x; py = sd.y; }
                     if (px >= 0f) {
                         h.plantX = px; h.plantY = py;
                         h.jobState = 4;
@@ -1661,7 +1732,7 @@ public class Game {
             }
             case 5: { // 走向农田/牧场
                 Building b = h.workB;
-                if (b == null || !b.alive) { h.jobState = 0; break; }
+                if (b == null || !b.alive || b.avoidUntil > gameTime) { h.jobState = 0; break; }
                 float dx = b.x - h.x, dy = b.y - h.y;
                 float d = (float) Math.sqrt(dx * dx + dy * dy);
                 h.facing = dx < 0 ? -1f : 1f;
@@ -1696,7 +1767,7 @@ public class Game {
             }
             case 7: { // 走向野果丛
                 Berry b = h.targetBerry;
-                if (b == null || !b.alive || b.regen > 0f) { h.jobState = 0; break; }
+                if (b == null || !b.alive || b.regen > 0f || b.avoidUntil > gameTime) { h.jobState = 0; break; }
                 float dx = b.x - h.x, dy = b.y - h.y;
                 float d = (float) Math.sqrt(dx * dx + dy * dy);
                 h.facing = dx < 0 ? -1f : 1f;
@@ -1734,11 +1805,29 @@ public class Game {
         }
     }
 
+    /** 放弃当前走不到的目标，并让该目标在一段时间内不再被选中 */
+    private void abandonVillagerJob(Human h) {
+        switch (h.jobState) {
+            case 1: if (h.targetTree != null) h.targetTree.avoidUntil = gameTime + 25f; break;
+            case 3: if (h.targetSeed != null) h.targetSeed.avoidUntil = gameTime + 25f; break;
+            case 5: if (h.workB != null) h.workB.avoidUntil = gameTime + 25f; break;
+            case 7: if (h.targetBerry != null) h.targetBerry.avoidUntil = gameTime + 25f; break;
+            default: break;
+        }
+        h.jobState = 0;
+        h.targetTree = null;
+        h.targetSeed = null;
+        h.targetBerry = null;
+        h.workB = null;
+        h.stuckTime = 0f;
+    }
+
     private Berry nearestBerry(Human h) {
         Berry best = null;
         float bestD = 540f * 540f;
         for (Berry b : berries) {
-            if (!b.alive || b.regen > 0f || world.continentAt(b.x, b.y) != h.continent) continue;
+            if (!b.alive || b.regen > 0f || b.avoidUntil > gameTime || world.continentAt(b.x, b.y) != h.continent) continue;
+            if (!walkableLine(h.x, h.y, b.x, b.y)) continue;
             float dx = b.x - h.x, dy = b.y - h.y;
             float d2 = dx * dx + dy * dy;
             if (d2 < bestD) { bestD = d2; best = b; }
@@ -1747,15 +1836,6 @@ public class Game {
     }
 
     private void chooseVillagerJob(Human h) {
-        // 1) 有近处种子 → 捡去种树
-        Seed bestSeed = null;
-        float bestD = 190f * 190f;
-        for (Seed sd : seeds) {
-            if (!sd.alive || world.continentAt(sd.x, sd.y) != h.continent) continue;
-            float dx = sd.x - h.x, dy = sd.y - h.y;
-            float d2 = dx * dx + dy * dy;
-            if (d2 < bestD) { bestD = d2; bestSeed = sd; }
-        }
         boolean hungry = food < 28f;
         if (hungry) {
             Building src = nearestFoodSource(h);
@@ -1765,18 +1845,30 @@ public class Game {
             if (rb != null && db <= ds) { h.targetBerry = rb; h.jobState = 7; return; }
             if (src != null) { h.workB = src; h.jobState = 5; return; }
         }
-        if (bestSeed != null) { h.targetSeed = bestSeed; h.jobState = 3; return; }
-        // 2) 砍最近的成材树
+        // 1) 先砍最近的成材树（砍树永远优先于捡种子，否则种子越掉越多、村民会一直种树不砍树）
         Tree bestTree = null;
-        bestD = 460f * 460f;
+        float bestD = 460f * 460f;
         for (Tree t : trees) {
-            if (!t.alive || t.falling || t.grow < TREE_GROW_TIME || world.continentAt(t.x, t.y) != h.continent) continue;
+            if (!t.alive || t.falling || t.grow < TREE_GROW_TIME || t.avoidUntil > gameTime
+                    || !walkableLine(h.x, h.y, t.x, t.y)
+                    || world.continentAt(t.x, t.y) != h.continent) continue;
             float dx = t.x - h.x, dy = t.y - h.y;
             float d2 = dx * dx + dy * dy;
             if (d2 < bestD) { bestD = d2; bestTree = t; }
         }
         if (bestTree != null) { h.targetTree = bestTree; h.jobState = 1; return; }
-        // 3) 没树可砍 → 去农田/牧场收获或采浆果
+        // 2) 附近没有成材树了，才去捡近处种子种树
+        Seed bestSeed = null;
+        bestD = 190f * 190f;
+        for (Seed sd : seeds) {
+            if (!sd.alive || sd.avoidUntil > gameTime || !walkableLine(h.x, h.y, sd.x, sd.y)
+                    || world.continentAt(sd.x, sd.y) != h.continent) continue;
+            float dx = sd.x - h.x, dy = sd.y - h.y;
+            float d2 = dx * dx + dy * dy;
+            if (d2 < bestD) { bestD = d2; bestSeed = sd; }
+        }
+        if (bestSeed != null) { h.targetSeed = bestSeed; h.jobState = 3; return; }
+        // 3) 没树也没种子 → 去农田/牧场收获或采浆果
         Building src = nearestFoodSource(h);
         Berry rb = nearestBerry(h);
         float ds = src != null ? dist(h.x, h.y, src.x, src.y) : 1e9f;
@@ -1785,7 +1877,8 @@ public class Game {
         if (src != null) { h.workB = src; h.jobState = 5; return; }
         // 4) 远处种子
         for (Seed sd : seeds) {
-            if (!sd.alive || world.continentAt(sd.x, sd.y) != h.continent) continue;
+            if (!sd.alive || sd.avoidUntil > gameTime || !walkableLine(h.x, h.y, sd.x, sd.y)
+                    || world.continentAt(sd.x, sd.y) != h.continent) continue;
             float dx = sd.x - h.x, dy = sd.y - h.y;
             if (dx * dx + dy * dy < 620f * 620f) { h.targetSeed = sd; h.jobState = 3; return; }
         }
@@ -1810,7 +1903,9 @@ public class Game {
         float bestD = 650f * 650f;
         for (Building b : buildings) {
             if (!b.alive || b.continent != h.continent) continue;
+            if (b.avoidUntil > gameTime) continue;
             if (b.type != FARM && b.type != RANCH) continue;
+            if (!walkableLine(h.x, h.y, b.x, b.y)) continue;
             float dx = b.x - h.x, dy = b.y - h.y;
             float d2 = dx * dx + dy * dy;
             if (d2 < bestD) { bestD = d2; best = b; }
@@ -1970,6 +2065,13 @@ public class Game {
             boolean valid = false;
             if (z.targetB != null) valid = z.targetB.alive;
             else if (z.targetH != null) valid = z.targetH.alive;
+            if (valid) {
+                // 目标跑出索敌/聚落范围就放弃，防止全图追人
+                float tx = z.targetB != null ? z.targetB.x : z.targetH.x;
+                float ty = z.targetB != null ? z.targetB.attackY() : z.targetH.y;
+                if (dist(z.x, z.y, tx, ty) > ZOMBIE_SIGHT * 1.7f
+                        || dist(z.homeX, z.homeY, tx, ty) > ZOMBIE_LEASH) valid = false;
+            }
             if (!valid || z.retarget <= 0f) {
                 acquireTarget(z);
                 z.retarget = 0.55f + rng.nextFloat() * 0.45f;
@@ -1982,9 +2084,20 @@ public class Game {
             } else if (z.targetH != null && z.targetH.alive) {
                 moveOrAttackHuman(z, z.targetH, dt, speedMul);
             } else {
-                // 没有目标：在本大陆游荡
-                float dx = (z.x % 97f) - 48f, dy = 30f;
-                moveZombie(z, dx * 0.05f * dt, dy * dt);
+                // 没有目标：回自己的墓地附近待着，不再全图乱走
+                float dx = z.homeX - z.x, dy = z.homeY - z.y;
+                float d = (float) Math.sqrt(dx * dx + dy * dy);
+                if (d > 55f) {
+                    float step = z.speed * 0.55f * speedMul * dt;
+                    moveZombie(z, dx / d * step, dy / d * step);
+                    z.facing = dx < 0 ? -1f : 1f;
+                }
+            }
+            // 拴绳：被引太远就拉回聚落范围内
+            float hd = dist(z.x, z.y, z.homeX, z.homeY);
+            if (hd > ZOMBIE_LEASH) {
+                float bx = (z.homeX - z.x) / hd, by = (z.homeY - z.y) / hd;
+                moveZombie(z, bx * (hd - ZOMBIE_LEASH), by * (hd - ZOMBIE_LEASH));
             }
         }
     }
@@ -2065,10 +2178,14 @@ public class Game {
         Human bestH = null;
         boolean brute = z.type == Z_BRUTE;
         boolean spitter = z.type == Z_SPITTER;
+        float sight2 = ZOMBIE_SIGHT * ZOMBIE_SIGHT;
         for (Building b : buildings) {
             if (!b.alive || b.continent != z.continent) continue;
+            if (dist(b.x, b.y, z.homeX, z.homeY) > ZOMBIE_LEASH) continue;
             float dx = b.x - z.x, dy = b.attackY() - z.y;
-            float d = (float) Math.sqrt(dx * dx + dy * dy);
+            float d2 = dx * dx + dy * dy;
+            if (d2 > sight2) continue;
+            float d = (float) Math.sqrt(d2);
             float w = brute ? 0.68f : 1f;
             if (b.type == TOWN_HALL) w *= 0.95f;
             float v = d * w;
@@ -2076,8 +2193,11 @@ public class Game {
         }
         for (Human h : humans) {
             if (!h.alive || h.continent != z.continent) continue;
+            if (dist(h.x, h.y, z.homeX, z.homeY) > ZOMBIE_LEASH) continue;
             float dx = h.x - z.x, dy = h.y - z.y;
-            float d = (float) Math.sqrt(dx * dx + dy * dy);
+            float d2 = dx * dx + dy * dy;
+            if (d2 > sight2) continue;
+            float d = (float) Math.sqrt(d2);
             float w = spitter ? 0.9f : 1f;
             if (h.type == H_SOLDIER) w *= 0.95f;
             if (brute) w *= 1.05f;
