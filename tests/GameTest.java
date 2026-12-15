@@ -23,6 +23,7 @@ public class GameTest {
         roadTests();
         waveNestTests();
         aiRangeTests();
+        observerInfoTests();
         animalTests();
         expeditionTests();
         eraTests();
@@ -94,9 +95,10 @@ public class GameTest {
         section("大世界生成");
         long[] seeds = {12345L, 777L, 20261215L, 42L, 314159L};
         boolean riverToSea = true, sitesOk = true, portalsOk = true, edgeOcean = true, noShoal = true;
-        boolean noTinyIsland = true, continentOk = true;
+        boolean noTinyIsland = true, continentOk = true, portalCountOk = true;
         for (long seed : seeds) {
             World w = new World(seed);
+            if (w.portalCount != World.CONTINENTS * 2) portalCountOk = false;
             if (w.riverCount() < 20) riverToSea = false;
             boolean mouth = false;
             for (int r = 0; r < World.ROWS; r++) for (int c = 0; c < World.COLS; c++) {
@@ -162,6 +164,8 @@ public class GameTest {
         check(noShoal, "海上没有孤立浅海斑块");
         check(noTinyIsland, "海上没有 24 格以下的零散碎岛");
         check(continentOk, "小岛不再占用越界的大陆编号");
+        check(portalCountOk, "每块大陆都有 2 个僵尸聚落（共 " + (World.CONTINENTS * 2) + " 个）");
+        check(World.CONTINENTS > 3, "沙盒世界不再局限于 3 块大陆（" + World.CONTINENTS + " 块大陆）");
     }
 
     static void startTests() {
@@ -545,13 +549,11 @@ public class GameTest {
         check(woodAt60 > 0f && g.materials > woodAt60 + 5f,
                 "村民后期仍在砍树（" + (int) woodAt60 + " → " + (int) g.materials + " 木材）");
         // 2) 远处聚落的僵尸不会跨图冲到殖民地和村民身边
-        boolean zombieNearHome = false, zombieLeashed = true;
+        boolean zombieLeashed = true;
         for (Game.Zombie z : g.zombies) {
             if (!z.alive) continue;
-            if (dist(z.x, z.y, g.townHallX, g.townHallY) < 300f) zombieNearHome = true;
             if (dist(z.x, z.y, z.homeX, z.homeY) > Game.ZOMBIE_LEASH + 1f) zombieLeashed = false;
         }
-        check(!zombieNearHome, "僵尸不会从远处聚落一路冲到殖民地");
         check(zombieLeashed, "僵尸被拴在自己的聚落附近");
         // 3) 士兵不会为了远处僵尸冲锋：只在哨位附近防御
         Game g2 = started(12345L);
@@ -574,6 +576,7 @@ public class GameTest {
             for (int i = 0; i < 8 * 20; i++) g2.update(0.05f);
             check(farZ.alive && dist(soldier.x, soldier.y, g2.townHallX, g2.townHallY) < 260f,
                     "士兵不会冲向远处的僵尸");
+            check(dist(farZ.x, farZ.y, farX, farY) < 120f, "远处僵尸只在出生聚落附近待着");
             // 4) 但僵尸真的靠近市政厅时，士兵会就地迎战
             Game.Zombie near = g2.spawnZombieAt(Game.Z_WALKER, g2.townHallX + 70f, g2.townHallY + 10f, 1, 0, 1);
             boolean fought = false;
@@ -583,6 +586,72 @@ public class GameTest {
             }
             check(fought, "僵尸靠近市政厅时士兵会迎战击杀");
         }
+    }
+
+    static void observerInfoTests() {
+        section("观察者模式：建筑/角色真实数据、时代装备、士兵巡逻、少树桩");
+        Game g = started(12345L);
+        Game.Building th = g.colonies.get(0).townHall;
+        String s = g.buildingSummary(th);
+        check(s.contains("市政厅") && s.contains("耐久") && s.contains("建造范围") && s.contains("木材"),
+                "市政厅面板有耐久/建造范围/重建数据");
+        g.materials = 999f; g.decor.clear();
+        float[] towerSpot = findSpot(g, Game.TOWER);
+        if (towerSpot != null && g.tryPlace(Game.TOWER, towerSpot[0], towerSpot[1])) {
+            Game.Building tw = null;
+            for (Game.Building b : g.buildings) if (b.type == Game.TOWER) tw = b;
+            String ts = g.buildingSummary(tw);
+            check(ts.contains("射程 200") && ts.contains("0.9 秒") && ts.contains("伤害/分钟"),
+                    "箭塔面板有射程/射速/每分钟伤害");
+        }
+        g.materials = 999f;
+        float[] houseSpot = findSpot(g, Game.HOUSE);
+        if (houseSpot != null && g.tryPlace(Game.HOUSE, houseSpot[0], houseSpot[1])) {
+            Game.Building hb = null;
+            for (Game.Building b : g.buildings) if (b.type == Game.HOUSE) hb = b;
+            String hs = g.buildingSummary(hb);
+            check(hs.contains("13 秒") && hs.contains("建造范围 +12") && hs.contains("村民"),
+                    "民居面板有添人周期/扩范围数据");
+        }
+        Game.Human v = null, sd = null;
+        for (Game.Human h : g.humans) {
+            if (h.type == Game.H_VILLAGER && v == null) v = h;
+            if (h.type == Game.H_SOLDIER) sd = h;
+        }
+        String vs = g.humanSummary(v);
+        check(vs.contains("村民") && vs.contains("生命") && vs.contains("工具") && vs.contains("状态"),
+                "村民面板有生命/工具/状态");
+        check(sd != null, "有士兵");
+        if (sd != null) {
+            String ss = g.humanSummary(sd);
+            check(ss.contains("士兵") && ss.contains("武器") && ss.contains(Game.ERA_SOLDIER_GEAR[g.era])
+                    && ss.contains("巡逻"), "旧石器时代士兵面板显示石器装备和巡逻状态");
+        }
+        check(!Game.ERA_SOLDIER_GEAR[0].contains("铁") && !Game.ERA_SOLDIER_GEAR[0].contains("青铜"),
+                "旧石器时代士兵不再穿铁器/青铜器");
+        Game.Zombie z = g.spawnZombieAt(Game.Z_SPITTER, g.townHallX + 500f, g.townHallY, 1, 0, 3);
+        String zs = g.zombieSummary(z);
+        check(zs.contains("喷吐者") && zs.contains("Lv.3") && zs.contains("酸液") && zs.contains("状态"),
+                "僵尸面板有等级/武器/状态");
+        if (sd != null) {
+            g.era = 3;
+            check(g.humanSummary(sd).contains(Game.ERA_SOLDIER_GEAR[3]), "时代升级后面板装备同步变化");
+        }
+        // 士兵闲时在哨位附近巡逻，不站桩
+        Game g2 = started(12345L);
+        Game.Human sol = null;
+        for (Game.Human h : g2.humans) if (h.type == Game.H_SOLDIER) { sol = h; break; }
+        float px0 = sol != null ? sol.x : 0f, py0 = sol != null ? sol.y : 0f;
+        float maxMove = 0f;
+        for (int i = 0; i < 15 * 20; i++) {
+            g2.update(0.05f);
+            if (sol != null) maxMove = Math.max(maxMove, dist(sol.x, sol.y, px0, py0));
+        }
+        check(sol != null && maxMove > 8f, "士兵闲时会在哨位附近巡逻（移动 " + (int) maxMove + " 单位）");
+        // 不再满地树桩
+        int stumps = 0;
+        for (Game.Decor d : g2.decor) if (d.type == Game.D_STUMP) stumps++;
+        check(stumps == 0, "开局不再满地木桩");
     }
 
     static void animalTests() {
@@ -652,7 +721,9 @@ public class GameTest {
         boolean arrived = false;
         for (int i = 0; i < 80 * 20 && !arrived; i++) {
             g.update(0.05f);
-            if (g.colonies.get(1).founded || g.colonies.get(2).founded) arrived = true;
+            for (int ci = 1; ci < g.colonies.size(); ci++) {
+                if (g.colonies.get(ci).founded) { arrived = true; break; }
+            }
         }
         check(arrived, "远征船抵达新大陆并建立殖民地");
         int founded = 0;

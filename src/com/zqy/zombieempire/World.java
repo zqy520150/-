@@ -10,18 +10,23 @@ import java.util.Random;
  */
 public class World {
     public static final float TILE = 24f;
-    public static final int COLS = 104, ROWS = 72;
+    public static final int COLS = 448, ROWS = 264;
     public static final float WIDTH = COLS * TILE, HEIGHT = ROWS * TILE;
 
     public static final byte DEEP = 0, OCEAN = 1, SHALLOW = 2, RIVER = 3, BEACH = 4,
             GRASS = 5, FOREST = 6, ROCK = 7, GRAVE = 8, BRIDGE = 9;
-    public static final int CONTINENTS = 3;
+    /** 大沙盒世界：48 块大陆（8×6 网格程序化生成），不再只有 3 块 */
+    public static final int CONTINENTS = 48;
+    public static final int CONT_GRID_X = 8, CONT_GRID_Y = 6;
 
     public final int cols = COLS, rows = ROWS;
     public final float width = WIDTH, height = HEIGHT;
     public final byte[] terrain = new byte[COLS * ROWS];
     public final byte[] continent = new byte[COLS * ROWS];
     public final short[] coastDist = new short[COLS * ROWS];
+    /** 每块大陆的陆地格列表（生成/播种/选点用） */
+    @SuppressWarnings("unchecked")
+    public final ArrayList<int[]>[] landCells = new ArrayList[CONTINENTS];
 
     /** 每块大陆推荐的殖民/建城位置（世界坐标） */
     public final float[] siteX = new float[CONTINENTS];
@@ -170,18 +175,23 @@ public class World {
     // ================== 生成 ==================
     private void generate() {
         Random rng = new Random(seed ^ 0x5DEECE66DL);
-        // 三块大陆，每块由多个相连的陆块拼成，海岸更自然、不呈规整圆形
-        // {中心列, 中心行, 横向半径, 纵向半径, 所属大陆}
-        float[][] shapes = {
-                {30f, 45f, 20f, 13f, 0}, {17f, 38f, 9f, 7f, 0}, {44f, 51f, 8f, 6f, 0}, {34f, 31f, 6f, 5f, 0},
-                {79f, 47f, 15f, 11f, 1}, {89f, 39f, 7f, 6f, 1}, {68f, 55f, 7f, 5f, 1},
-                {70f, 15f, 13f, 8f, 2}, {59f, 11f, 7f, 4f, 2}, {82f, 19f, 6f, 5f, 2},
-        };
-        for (int i = 0; i < shapes.length; i++) {
-            shapes[i][0] += rng.nextFloat() * 2f - 1f;
-            shapes[i][1] += rng.nextFloat() * 2f - 1f;
-            shapes[i][2] += rng.nextFloat() * 1.2f - 0.6f;
-            shapes[i][3] += rng.nextFloat() * 1.2f - 0.6f;
+        // 48 块大陆按 8×6 网格生成，每块 = 主椭圆 + 一个小陆块（海岸更自然）
+        float[] cx = new float[CONTINENTS], cy = new float[CONTINENTS];
+        float[] rx = new float[CONTINENTS], ry = new float[CONTINENTS];
+        float[] lx = new float[CONTINENTS], ly = new float[CONTINENTS];
+        float[] lrx = new float[CONTINENTS], lry = new float[CONTINENTS];
+        float cellW = COLS / (float) CONT_GRID_X, cellH = ROWS / (float) CONT_GRID_Y;
+        for (int i = 0; i < CONTINENTS; i++) {
+            int gx = i % CONT_GRID_X, gy = i / CONT_GRID_X;
+            cx[i] = (gx + 0.5f) * cellW + (rng.nextFloat() * 2f - 1f) * 2.2f;
+            cy[i] = (gy + 0.5f) * cellH + (rng.nextFloat() * 2f - 1f) * 1.8f;
+            rx[i] = 15.5f + rng.nextFloat() * 3.5f;
+            ry[i] = 9.5f + rng.nextFloat() * 2.5f;
+            double ang = rng.nextFloat() * 6.2832f;
+            lx[i] = cx[i] + (float) Math.cos(ang) * rx[i] * 0.62f;
+            ly[i] = cy[i] + (float) Math.sin(ang) * ry[i] * 0.62f;
+            lrx[i] = rx[i] * 0.56f;
+            lry[i] = ry[i] * 0.58f;
         }
         float[] value = new float[COLS * ROWS];
         byte[] contId = new byte[COLS * ROWS];
@@ -190,15 +200,24 @@ public class World {
         for (int r = 0; r < ROWS; r++) {
             for (int c = 0; c < COLS; c++) {
                 float x = c + 0.5f, y = r + 0.5f;
-                float warpX = (fbm(x * 0.05f, y * 0.05f, 3, s1 + 5) - 0.5f) * 11f;
-                float warpY = (fbm(x * 0.05f + 13.7f, y * 0.05f + 4.2f, 3, s1 + 9) - 0.5f) * 11f;
+                float warpX = (fbm(x * 0.05f, y * 0.05f, 3, s1 + 5) - 0.5f) * 5.5f;
+                float warpY = (fbm(x * 0.05f + 13.7f, y * 0.05f + 4.2f, 3, s1 + 9) - 0.5f) * 5.5f;
                 float best = -9f;
                 int bi = -1;
-                for (int i = 0; i < shapes.length; i++) {
-                    float dx = (x + warpX - shapes[i][0]) / shapes[i][2];
-                    float dy = (y + warpY - shapes[i][1]) / shapes[i][3];
-                    float v = 1f - (dx * dx + dy * dy);
-                    if (v > best) { best = v; bi = (int) shapes[i][4]; }
+                int gx0 = Math.max(0, c / (int) cellW - 1), gx1 = Math.min(CONT_GRID_X - 1, c / (int) cellW + 1);
+                int gy0 = Math.max(0, r / (int) cellH - 1), gy1 = Math.min(CONT_GRID_Y - 1, r / (int) cellH + 1);
+                for (int gy = gy0; gy <= gy1; gy++) {
+                    for (int gx = gx0; gx <= gx1; gx++) {
+                        int i = gy * CONT_GRID_X + gx;
+                        float dx = (x + warpX - cx[i]) / rx[i];
+                        float dy = (y + warpY - cy[i]) / ry[i];
+                        float v = 1f - (dx * dx + dy * dy);
+                        float dx2 = (x + warpX - lx[i]) / lrx[i];
+                        float dy2 = (y + warpY - ly[i]) / lry[i];
+                        float v2 = 1f - (dx2 * dx2 + dy2 * dy2);
+                        if (v2 > v) v = v2;
+                        if (v > best) { best = v; bi = i; }
+                    }
                 }
                 // 大陆尺度与海岸小尺度噪声
                 float n1 = (fbm(x * 0.09f + 3f, y * 0.09f + 8f, 3, s1 + 31) - 0.5f) * 0.9f;
@@ -302,10 +321,21 @@ public class World {
             }
         }
 
+        collectLandCells();
         computeCoastDist();
         generateRivers(rng);
         placeColonySites(rng);
         placePortals(rng);
+    }
+
+    private void collectLandCells() {
+        for (int i = 0; i < CONTINENTS; i++) landCells[i] = new ArrayList<int[]>();
+        for (int r = 0; r < ROWS; r++) {
+            for (int c = 0; c < COLS; c++) {
+                int ci = continent[r * COLS + c];
+                if (ci >= 0 && ci < CONTINENTS) landCells[ci].add(new int[]{c, r});
+            }
+        }
     }
 
     /** 把面积过小、孤立的碎岛变回海洋（8 邻接连通），避免海上出现零散 2~5 格陆地 */
@@ -370,19 +400,19 @@ public class World {
     }
 
     private void generateRivers(Random rng) {
-        int[] riverPerContinent = {3, 2, 2};
         for (int ci = 0; ci < CONTINENTS; ci++) {
-            for (int n = 0; n < riverPerContinent[ci]; n++) {
+            ArrayList<int[]> cells = landCells[ci];
+            if (cells == null || cells.isEmpty()) continue;
+            int riverN = (ci % 4 == 0) ? 3 : 2;
+            for (int n = 0; n < riverN; n++) {
                 // 收集适合做源头的内陆高处
                 ArrayList<int[]> cands = new ArrayList<int[]>();
-                for (int r = 0; r < ROWS; r++) {
-                    for (int c = 0; c < COLS; c++) {
-                        int id = r * COLS + c;
-                        if (continent[id] != ci) continue;
-                        byte t = terrain[id];
-                        if (t != GRASS && t != FOREST && t != ROCK) continue;
-                        if (coastDist[id] >= 4) cands.add(new int[]{c, r, coastDist[id]});
-                    }
+                for (int[] rc : cells) {
+                    int c = rc[0], r = rc[1];
+                    int id = r * COLS + c;
+                    byte t = terrain[id];
+                    if (t != GRASS && t != FOREST && t != ROCK) continue;
+                    if (coastDist[id] >= 4) cands.add(new int[]{c, r, coastDist[id]});
                 }
                 if (cands.isEmpty()) continue;
                 // 只从离海较远的一半里挑
@@ -455,35 +485,34 @@ public class World {
             // 候选：草地/森林、离海 2~6 格、周围 2 格没有水/河/岩
             ArrayList<int[]> good = new ArrayList<int[]>();
             ArrayList<int[]> ok = new ArrayList<int[]>();
-            for (int r = 2; r < ROWS - 2; r++) {
-                for (int c = 2; c < COLS - 2; c++) {
-                    int id = r * COLS + c;
-                    if (continent[id] != ci) continue;
-                    byte t = terrain[id];
-                    if (t != GRASS && t != FOREST) continue;
-                    ok.add(new int[]{c, r});
-                    int cd = coastDist[id];
-                    if (cd < 2 || cd > 7) continue;
-                    boolean clear = true;
-                    for (int dr = -2; dr <= 2 && clear; dr++) {
-                        for (int dc = -2; dc <= 2; dc++) {
-                            byte tt = terrainCell(c + dc, r + dr);
-                            if (tt == RIVER || tt == ROCK || isOceanTerrain(tt) || tt == GRAVE) { clear = false; break; }
-                        }
+            ArrayList<int[]> cells = landCells[ci];
+            for (int[] rc : cells) {
+                int c = rc[0], r = rc[1];
+                if (c < 2 || r < 2 || c >= COLS - 2 || r >= ROWS - 2) continue;
+                int id = r * COLS + c;
+                byte t = terrain[id];
+                if (t != GRASS && t != FOREST) continue;
+                ok.add(new int[]{c, r});
+                int cd = coastDist[id];
+                if (cd < 2 || cd > 7) continue;
+                boolean clear = true;
+                for (int dr = -2; dr <= 2 && clear; dr++) {
+                    for (int dc = -2; dc <= 2; dc++) {
+                        byte tt = terrainCell(c + dc, r + dr);
+                        if (tt == RIVER || tt == ROCK || isOceanTerrain(tt) || tt == GRAVE) { clear = false; break; }
                     }
-                    if (clear) good.add(new int[]{c, r});
                 }
+                if (clear) good.add(new int[]{c, r});
             }
             ArrayList<int[]> pick = good.isEmpty() ? ok : good;
             if (pick.isEmpty()) {
                 // 极端兜底：整块大陆找第一块草地
-                for (int r = 0; r < ROWS && pick.isEmpty(); r++)
-                    for (int c = 0; c < COLS; c++) {
-                        int id = r * COLS + c;
-                        if (continent[id] == ci && terrain[id] == GRASS) { pick.add(new int[]{c, r}); break; }
-                    }
+                for (int[] rc : cells) {
+                    int c = rc[0], r = rc[1];
+                    if (terrain[r * COLS + c] == GRASS) { pick.add(new int[]{c, r}); break; }
+                }
             }
-            int[] ch = pick.isEmpty() ? new int[]{Math.min(COLS - 4, 8 + ci * 20), ROWS / 2} : pick.get(rng.nextInt(pick.size()));
+            int[] ch = pick.isEmpty() ? new int[]{Math.min(COLS - 4, 8 + (ci % 32) * 12), Math.min(ROWS - 4, 10 + (ci / 32) * 44)} : pick.get(rng.nextInt(pick.size()));
             siteX[ci] = (ch[0] + 0.5f) * TILE;
             siteY[ci] = (ch[1] + 0.5f) * TILE;
         }
@@ -492,18 +521,19 @@ public class World {
     private void placePortals(Random rng) {
         portalCount = 0;
         for (int ci = 0; ci < CONTINENTS; ci++) {
+            ArrayList<int[]> cells = landCells[ci];
             for (int k = 0; k < 2; k++) {
                 float sx = siteX[ci], sy = siteY[ci];
                 boolean placed = false;
-                for (int attempt = 0; attempt < 400 && !placed; attempt++) {
-                    int c = rng.nextInt(COLS), r = rng.nextInt(ROWS);
+                for (int attempt = 0; attempt < 600 && !placed && !cells.isEmpty(); attempt++) {
+                    int[] rc = cells.get(rng.nextInt(cells.size()));
+                    int c = rc[0], r = rc[1];
                     int id = r * COLS + c;
-                    if (continent[id] != ci) continue;
                     byte t = terrain[id];
                     if (t != GRASS && t != FOREST && t != BEACH) continue;
                     float px = (c + 0.5f) * TILE, py = (r + 0.5f) * TILE;
                     float ds = dist(px, py, sx, sy);
-                    if (ds < 170f || ds > 620f) continue;
+                    if (ds < 120f || ds > 560f) continue;
                     boolean clash = false;
                     for (int j = 0; j < portalCount; j++) {
                         if (dist(px, py, portalX[j], portalY[j]) < 150f) { clash = true; break; }
@@ -525,15 +555,25 @@ public class World {
                     placed = true;
                 }
                 if (!placed) {
-                    // 兜底：在大陆上随机找一块可站的陆地
-                    for (int attempt = 0; attempt < 2000 && !placed; attempt++) {
-                        int c = rng.nextInt(COLS), r = rng.nextInt(ROWS);
-                        int id = r * COLS + c;
-                        if (continent[id] != ci) continue;
-                        byte t = terrain[id];
+                    // 兜底：在大陆上找离殖民地最远的可站陆地
+                    float bestD = -1f;
+                    int bc = -1, br = -1;
+                    for (int[] rc : cells) {
+                        int c = rc[0], r = rc[1];
+                        byte t = terrain[r * COLS + c];
                         if (t == RIVER || t == ROCK || isOceanTerrain(t)) continue;
-                        portalX[portalCount] = (c + 0.5f) * TILE;
-                        portalY[portalCount] = (r + 0.5f) * TILE;
+                        float px = (c + 0.5f) * TILE, py = (r + 0.5f) * TILE;
+                        boolean clash = false;
+                        for (int j = 0; j < portalCount; j++) {
+                            if (dist(px, py, portalX[j], portalY[j]) < 100f) { clash = true; break; }
+                        }
+                        if (clash) continue;
+                        float d = dist(px, py, sx, sy);
+                        if (d > bestD) { bestD = d; bc = c; br = r; }
+                    }
+                    if (bc >= 0) {
+                        portalX[portalCount] = (bc + 0.5f) * TILE;
+                        portalY[portalCount] = (br + 0.5f) * TILE;
                         portalContinent[portalCount] = ci;
                         portalCount++;
                         placed = true;

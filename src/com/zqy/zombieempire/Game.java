@@ -60,6 +60,13 @@ public class Game {
     // ================== 人类 ==================
     public static final int H_VILLAGER = 0, H_SOLDIER = 1, H_HUNTER = 2;
     public static final float[] H_SPRITE_H = {32f, 34f, 34f};
+    public static final String[] H_NAMES = {"村民", "士兵", "猎人"};
+    /** 各时代的士兵装备（观察者面板/提示用，和士兵贴图一致） */
+    public static final String[] ERA_SOLDIER_GEAR = {
+            "石矛 · 兽皮衣", "磨制石矛 · 麻布衣", "青铜剑 · 青铜甲", "铁剑 · 铁甲"};
+    public static final String[] Z_NAMES = {"行尸", "疾行者", "巨尸", "喷吐者"};
+    public static final String[] Z_WEAPONS = {
+            "爪牙撕咬（近战）", "利爪扑击（近战）", "巨拳砸击（近战）", "腐蚀酸液（射程 112）"};
     /** 士兵只守在自己的哨位（兵营/市政厅或玩家点的集结点）附近，不跨地图冲锋 */
     public static final float SOLDIER_SIGHT = 250f;
     public static final float SOLDIER_LEASH = 190f;
@@ -158,6 +165,8 @@ public class Game {
         public float plantX, plantY;
         // 防卡死：走向目标时一段时间内没位移就放弃该目标
         public float stuckTime, stuckX, stuckY;
+        // 士兵巡逻
+        public float patrolTimer, patrolX, patrolY;
     }
 
     /** 野果丛：村民采浆果获取食物，过一会儿会重新结果 */
@@ -249,8 +258,8 @@ public class Game {
     public final ArrayList<Tree> trees = new ArrayList<Tree>();
     public final ArrayList<Seed> seeds = new ArrayList<Seed>();
     public final ArrayList<Berry> berries = new ArrayList<Berry>();
-    public final int[] nestLevel = new int[12];
-    public final float[] nestSpawnTimer = new float[12];
+    public final int[] nestLevel = new int[World.CONTINENTS * 2];
+    public final float[] nestSpawnTimer = new float[World.CONTINENTS * 2];
     /** 开局先免费放一座主建筑（市政厅），放好之前不刷僵尸、不耗食物 */
     public boolean awaitingMain = true;
     public final ArrayList<Projectile> projectiles = new ArrayList<Projectile>();
@@ -260,13 +269,20 @@ public class Game {
     public final ArrayList<Ship> ships = new ArrayList<Ship>();
     public final ArrayList<Colony> colonies = new ArrayList<Colony>();
 
-    public final float[] portalX = new float[12];
-    public final float[] portalY = new float[12];
-    public final int[] portalContinent = new int[12];
+    public final float[] portalX = new float[World.CONTINENTS * 2];
+    public final float[] portalY = new float[World.CONTINENTS * 2];
+    public final int[] portalContinent = new int[World.CONTINENTS * 2];
     public int portalCount = 0;
     public final boolean[] continentActive = new boolean[World.CONTINENTS];
 
-    public final String[] continentNames = {"故土大陆", "东境大陆", "北境大陆"};
+    public final String[] continentNames = buildContinentNames();
+
+    private static String[] buildContinentNames() {
+        String[] base = {"故土大陆", "东境大陆", "北境大陆", "南屿大陆", "西荒大陆", "中州大陆"};
+        String[] out = new String[World.CONTINENTS];
+        for (int i = 0; i < out.length; i++) out[i] = i < base.length ? base[i] : ("第 " + (i + 1) + " 大陆");
+        return out;
+    }
 
     // 土路网格（与地形格同尺寸，road 标记）
     public int roadCols, roadRows;
@@ -555,13 +571,13 @@ public class Game {
     }
 
     private void seedDecor() {
-        int target = 100, tries = 0, made = 0;
-        while (made < target && tries++ < 2000) {
+        int target = 160, tries = 0, made = 0;
+        while (made < target && tries++ < 4000) {
             float r = rng.nextFloat();
             int type;
-            if (r < 0.36f) type = D_BUSH;
-            else if (r < 0.62f) type = D_ROCK;
-            else if (r < 0.84f) type = D_STUMP;
+            // v0.5：不再遍地树桩；灌丛/石头/少量骨头
+            if (r < 0.40f) type = D_BUSH;
+            else if (r < 0.78f) type = D_ROCK;
             else type = D_BONES;
             float x = 30f + rng.nextFloat() * (worldW - 60f);
             float y = 30f + rng.nextFloat() * (worldH - 60f);
@@ -611,12 +627,14 @@ public class Game {
             made++;
         }
         for (int ci = 0; ci < World.CONTINENTS; ci++) {
-            int target = ci == 0 ? 55 : 38;
+            int target = ci == 0 ? 55 : 24;
+            java.util.ArrayList<int[]> cells = world.landCells[ci];
+            if (cells == null || cells.isEmpty()) continue;
             made = 0; tries = 0;
-            while (made < target && tries++ < 1200) {
-                float x = 30f + rng.nextFloat() * (worldW - 60f);
-                float y = 30f + rng.nextFloat() * (worldH - 60f);
-                if (world.continentAt(x, y) != ci) continue;
+            while (made < target && tries++ < 1600) {
+                int[] rc = cells.get(rng.nextInt(cells.size()));
+                float x = (rc[0] + 0.5f) * World.TILE + rng.nextFloat() * 12f - 6f;
+                float y = (rc[1] + 0.5f) * World.TILE + rng.nextFloat() * 12f - 6f;
                 if (ci == 0 && dist(x, y, home.x, home.y) < 560f) continue;
                 if (!treeSpotOk(x, y)) continue;
                 addTree(x, y, rng.nextBoolean(), TREE_GROW_TIME);
@@ -689,12 +707,7 @@ public class Game {
             addParticle(PART_ICHOR, t.x + rng.nextFloat() * 16f - 8f, t.y - 22f - rng.nextFloat() * 14f,
                     rng.nextFloat() * 20f - 10f, -8f - rng.nextFloat() * 10f);
         }
-        // 留下树桩
-        if (decor.size() < 170) {
-            Decor d = new Decor();
-            d.type = D_STUMP; d.x = t.x; d.y = t.y; d.radius = D_RADIUS[D_STUMP];
-            decor.add(d);
-        }
+        // v0.5：不再每砍一棵树都留一个树桩（以前满地木桩）
         // 每棵树至少掉 1 颗种子（村民会拾取去种树），有几率多掉 1 颗
         int drops = 1 + (rng.nextFloat() < 0.35f ? 1 : 0);
         for (int k = 0; k < drops; k++) {
@@ -746,17 +759,19 @@ public class Game {
     private void seedBerries() {
         berries.clear();
         for (int ci = 0; ci < World.CONTINENTS; ci++) {
+            java.util.ArrayList<int[]> cells = world.landCells[ci];
+            if (cells == null || cells.isEmpty()) continue;
             int made = 0, tries = 0;
-            while (made < 14 && tries++ < 400) {
-                float x = 30f + rng.nextFloat() * (worldW - 60f);
-                float y = 30f + rng.nextFloat() * (worldH - 60f);
-                if (world.continentAt(x, y) != ci) continue;
+            while (made < 8 && tries++ < 300) {
+                int[] rc = cells.get(rng.nextInt(cells.size()));
+                float x = (rc[0] + 0.5f) * World.TILE + rng.nextFloat() * 12f - 6f;
+                float y = (rc[1] + 0.5f) * World.TILE + rng.nextFloat() * 12f - 6f;
                 if (!berrySpotOk(x, y)) continue;
                 addBerry(x, y);
                 made++;
             }
             made = 0; tries = 0;
-            while (made < 6 && tries++ < 200) {
+            while (made < 5 && tries++ < 200) {
                 float ang = rng.nextFloat() * 6.2832f;
                 float rr = 70f + rng.nextFloat() * 220f;
                 float x = world.siteX[ci] + (float) Math.cos(ang) * rr;
@@ -778,10 +793,12 @@ public class Game {
     private void seedAnimals() {
         int[] wild = {A_DEER, A_BOAR, A_RABBIT};
         for (int ci = 0; ci < World.CONTINENTS; ci++) {
+            java.util.ArrayList<int[]> cells = world.landCells[ci];
+            if (cells == null || cells.isEmpty()) continue;
             int made = 0, tries = 0;
-            while (made < 9 && tries++ < 400) {
-                float x = rng.nextFloat() * worldW, y = rng.nextFloat() * worldH;
-                if (world.continentAt(x, y) != ci) continue;
+            while (made < 6 && tries++ < 300) {
+                int[] rc = cells.get(rng.nextInt(cells.size()));
+                float x = (rc[0] + 0.5f) * World.TILE, y = (rc[1] + 0.5f) * World.TILE;
                 if (world.isOcean(x, y)) continue;
                 byte t = world.terrainAt(x, y);
                 if (t == World.RIVER || t == World.ROCK) continue;
@@ -954,6 +971,187 @@ public class Game {
 
     public String continentName(int c) {
         return (c >= 0 && c < continentNames.length) ? continentNames[c] : "未知大陆";
+    }
+
+    // ================== 观察者模式：真实数据面板 ==================
+    /** 建筑详情（每行一条，给观察者模式面板显示）；全部取当前真实数值 */
+    public String buildingSummary(Building b) {
+        if (b == null) return "";
+        StringBuilder sb = new StringBuilder();
+        sb.append(B_NAMES[b.type]).append(b.alive ? "" : "（已被摧毁）").append("\n");
+        if (b.alive) {
+            sb.append("耐久 ").append((int) Math.ceil(b.hp)).append("/").append((int) b.maxHp)
+                    .append(" · 造价 ").append(wheelCost(b.type)).append(" 木材").append("\n");
+        }
+        switch (b.type) {
+            case TOWN_HALL:
+                sb.append("作用：殖民地核心，提供建造范围锚点与人口基础\n");
+                sb.append("当前建造范围 ").append((int) zoneRadius()).append("（上限 200，随房屋/人口增长）\n");
+                sb.append("被摧毁后可在原址花 ").append((int) TOWN_HALL_REBUILD_COST).append(" 木材重建，不会失败\n");
+                sb.append("所在：").append(continentName(b.continent)).append(" · 人口 ").append(population())
+                        .append(" · 房屋 ").append(houseCount());
+                break;
+            case TOWER:
+                sb.append("作用：自动射击射程 200 内的同大陆僵尸\n");
+                sb.append("每 0.9 秒 1 箭，单箭 ").append((int) (13f * toolMul()))
+                        .append(" 伤害（").append(ERA_TOOLS[era]).append("）\n");
+                sb.append("理论输出 ").append((int) (13f * toolMul() * 60f / 0.9f))
+                        .append(" 伤害/分钟（有目标时）");
+                break;
+            case BARRACKS:
+                sb.append("作用：训练士兵（需要食物 ≥ 5）\n");
+                sb.append("每 11 秒 1 名 · 本营上限 2 名 · 全图上限 10 名\n");
+                sb.append("当前本营士兵 ").append(ownHumans(b, H_SOLDIER)).append("/2，全图 " + countHumans(H_SOLDIER) + "/10\n");
+                sb.append("士兵会守在本营附近并巡逻；集结点可指挥他们\n");
+                sb.append("居住人口 ").append(ownHumans(b, H_SOLDIER)).append(" · 计时 ")
+                        .append(Math.max(0, (int) Math.ceil(b.actionTimer))).append("s");
+                break;
+            case HOUSE:
+                sb.append("作用：添村民并扩大建造范围（需要食物 ≥ 5）\n");
+                sb.append("每 13 秒添 1 名村民 · 本户上限 2 名 · 村民上限 16 名\n");
+                sb.append("当前本户村民 ").append(ownHumans(b, H_VILLAGER)).append("/2\n");
+                sb.append("为建造范围 +12（当前范围 ").append((int) zoneRadius()).append("，上限 200）\n");
+                sb.append("计时 ").append(Math.max(0, (int) Math.ceil(b.actionTimer))).append("s");
+                break;
+            case FARM:
+                sb.append("作用：由村民来收获食物（没有自动产出）\n");
+                sb.append("每次收获 +").append((int) Math.round(4f * toolMul()))
+                        .append(" 食物（").append(ERA_TOOLS[era]).append("）\n");
+                sb.append("食物不足（<28）时村民会优先来收；平时先砍树\n");
+                sb.append("本身不产食物，需要有村民来干活");
+                break;
+            case RANCH:
+                sb.append("作用：养牲畜并由村民收获食物\n");
+                sb.append("每 12 秒养 1 只家畜 · 本场上限 3 只 · 当前 ")
+                        .append(countOwnAnimals(b)).append("/3\n");
+                sb.append("村民每次收获 +").append((int) Math.round(3f * toolMul())).append(" 食物\n");
+                sb.append("计入房屋数，扩大建造范围");
+                break;
+            case LUMBER_CAMP:
+                sb.append("作用：提高村民砍树产出（最多计 2 座）\n");
+                sb.append("每座每棵树 +2 木材（当前 +").append(Math.min(2, countBuildings(LUMBER_CAMP)) * 2).append("）\n");
+                sb.append("当前每棵树给 ").append(woodPerTree()).append(" 木材（含").append(ERA_TOOLS[era]).append("）\n");
+                sb.append("计入房屋数，扩大建造范围");
+                break;
+            case HUNTER_LODGE:
+                sb.append("作用：派出猎人自动猎杀野生动物（需要食物 ≥ 2）\n");
+                sb.append("每 15 秒 1 名 · 本屋上限 1 名 · 全图上限 5 名\n");
+                sb.append("当前本屋猎人 ").append(ownHumans(b, H_HUNTER)).append("/1，全图 ")
+                        .append(countHumans(H_HUNTER)).append("/5\n");
+                sb.append("计入房屋数，扩大建造范围");
+                break;
+            case DOCK:
+                sb.append("作用：航海远征，殖民未殖民的大陆\n");
+                sb.append("每次消耗 50 木材 + 30 食物，抵达后建市政厅+3 村民+1 士兵\n");
+                sb.append("必须建在已殖民大陆的海边；还有 ").append(uncolonizedContinents())
+                        .append(" 块大陆可殖民");
+                break;
+            case BARRICADE:
+                sb.append("作用：高耐久路障，拖住僵尸\n");
+                sb.append("本身不攻击；耐久 ").append((int) B_HP[BARRICADE]).append("\n");
+                sb.append("放在僵尸来袭方向给箭塔争取时间");
+                break;
+            case BRAZIER:
+                sb.append("作用：灼烧附近 62 范围内的僵尸\n");
+                sb.append("每 0.25 秒造成 ").append(String.format("%.1f", 1.6f * toolMul()))
+                        .append(" 伤害 → 约 ").append((int) (1.6f * toolMul() * 4 * 60)).append(" 伤害/分钟\n");
+                sb.append("需要僵尸进入范围才生效");
+                break;
+            default:
+                sb.append("该建筑暂未启用");
+                break;
+        }
+        return sb.toString();
+    }
+
+    private int countOwnAnimals(Building b) {
+        int n = 0;
+        for (Animal a : animals) if (a.alive && a.home == b) n++;
+        return n;
+    }
+
+    public String humanStatus(Human h) {
+        if (!h.alive) return "已死亡";
+        if (h.type == H_VILLAGER) {
+            if (nearestZombie(h.x, h.y, 88f, h.continent) != null) return "逃跑中（附近有僵尸）";
+            switch (h.jobState) {
+                case 0: return "找活/闲逛";
+                case 1: return "走向树";
+                case 2: return "砍树";
+                case 3: return "走向种子";
+                case 4: return "去种树";
+                case 5: return "走向农田/牧场";
+                case 6: return "收获食物";
+                case 7: return "走向浆果丛";
+                case 8: return "采浆果";
+                default: return "找活";
+            }
+        }
+        if (h.type == H_SOLDIER) {
+            if (h.target != null && h.target.alive) return "迎战中：" + Z_NAMES[h.target.type] + " Lv." + h.target.level;
+            return "巡逻/守备";
+        }
+        if (nearestZombie(h.x, h.y, 100f, h.continent) != null) return "自卫迎战";
+        if (h.targetAnimal != null && h.targetAnimal.alive) return "狩猎中：" + A_NAMES[h.targetAnimal.type];
+        return "巡逻/待命";
+    }
+
+    /** 人类/村民/士兵/猎人的装备与状态 */
+    public String humanSummary(Human h) {
+        if (h == null) return "";
+        StringBuilder sb = new StringBuilder();
+        sb.append(H_NAMES[h.type]).append(" · ").append(h.alive ? "存活" : "已死亡").append("\n");
+        if (h.alive) {
+            sb.append("生命 ").append((int) Math.ceil(h.hp)).append("/").append((int) h.maxHp)
+                    .append(" · 速度 ").append((int) h.speed).append("\n");
+        }
+        if (h.type == H_VILLAGER) {
+            sb.append("状态：").append(humanStatus(h)).append("\n");
+            sb.append("工具：").append(ERA_TOOLS[era]).append("（干活用，不参战）\n");
+            sb.append("归属：").append(h.home != null ? B_NAMES[h.home.type] : "市政厅")
+                    .append(" · ").append(continentName(h.continent));
+        } else if (h.type == H_SOLDIER) {
+            sb.append("状态：").append(humanStatus(h)).append("\n");
+            sb.append("武器：").append(ERA_SOLDIER_GEAR[era]).append("（").append(ERA_NAMES[era]).append("）\n");
+            sb.append("伤害 ").append((int) (h.dmg * toolMul())).append(" · 攻击间隔 ")
+                    .append(String.format("%.2f", h.attackInterval)).append("s\n");
+            sb.append("守备：").append(hasRally ? "玩家集结点" : (h.home != null ? B_NAMES[h.home.type] : "市政厅"))
+                    .append(" · ").append(continentName(h.continent));
+        } else {
+            sb.append("状态：").append(humanStatus(h)).append("\n");
+            sb.append("武器：木弓 + 石箭\n");
+            sb.append("对动物 ").append((int) (h.dmg * toolMul())).append(" · 对僵尸 ")
+                    .append((int) (h.dmg * 0.7f * toolMul())).append(" · 间隔 ")
+                    .append(String.format("%.2f", h.attackInterval)).append("s\n");
+            sb.append("归属：").append(h.home != null ? B_NAMES[h.home.type] : "野外")
+                    .append(" · ").append(continentName(h.continent));
+        }
+        return sb.toString();
+    }
+
+    public String zombieStatus(Zombie z) {
+        if (!z.alive) return "已死亡";
+        if (z.targetH != null && z.targetH.alive) return "追击" + H_NAMES[z.targetH.type];
+        if (z.targetB != null && z.targetB.alive) return "攻击建筑：" + B_NAMES[z.targetB.type];
+        if (dist(z.x, z.y, z.homeX, z.homeY) > 55f) return "返回聚落";
+        return "守卫聚落";
+    }
+
+    public String zombieSummary(Zombie z) {
+        if (z == null) return "";
+        StringBuilder sb = new StringBuilder();
+        sb.append(Z_NAMES[z.type]).append(" Lv.").append(z.level).append(" · ")
+                .append(z.alive ? "存活" : "已死亡").append("\n");
+        if (z.alive) {
+            sb.append("生命 ").append((int) Math.ceil(z.hp)).append("/").append((int) z.maxHp)
+                    .append(" · 速度 ").append((int) z.speed).append("\n");
+        }
+        sb.append("攻击 ").append((int) Math.ceil(z.dmg)).append(" · 间隔 ")
+                .append(String.format("%.2f", z.attackInterval)).append("s\n");
+        sb.append("武器/攻击：").append(Z_WEAPONS[z.type]).append("\n");
+        sb.append("状态：").append(zombieStatus(z)).append("\n");
+        sb.append("聚落守卫 · 离出生点 ").append((int) dist(z.x, z.y, z.homeX, z.homeY)).append(" 单位");
+        return sb.toString();
     }
 
     // ================== 建造模式轮盘 ==================
@@ -1383,7 +1581,7 @@ public class Game {
                 if (b.actionTimer <= 0f) {
                     int own = 0;
                     for (Animal a : animals) if (a.alive && a.home == b) own++;
-                    if (own < 3 && animals.size() < 90) {
+                    if (own < 3 && animals.size() < 700) {
                         int t = A_COW + rng.nextInt(3);
                         spawnAnimal(t, b.x + rng.nextFloat() * 30f - 15f, b.y + 8f + rng.nextFloat() * 10f, false, b);
                         addDust(b.x, b.y - 6f, 2);
@@ -1524,7 +1722,47 @@ public class Game {
                 damageZombie(z, h.dmg * toolMul());
             }
         } else {
-            moveIdleHuman(h, dt, speedMul);
+            updateSoldierPatrol(h, dt, speedMul, postX, postY);
+        }
+    }
+
+    /** 士兵空闲时在哨位周围慢速巡逻（以前原地站着像木头） */
+    private void updateSoldierPatrol(Human h, float dt, float speedMul, float postX, float postY) {
+        float dPost = dist(h.x, h.y, postX, postY);
+        if (dPost > SOLDIER_LEASH + 30f) {
+            // 离哨位太远（比如集结点换了）：先走回哨位
+            float dx = postX - h.x, dy = postY - h.y;
+            float step = Math.min(h.speed * 0.8f * speedMul * dt, dPost - 10f);
+            if (dPost > 0.001f) moveHuman(h, dx / dPost * step, dy / dPost * step);
+            h.facing = dx < 0 ? -1f : 1f;
+            h.patrolTimer = 0f;
+            return;
+        }
+        h.patrolTimer -= dt;
+        float dWay = dist(h.x, h.y, h.patrolX, h.patrolY);
+        if (h.patrolTimer <= 0f || dWay < 8f) {
+            h.patrolTimer = 2.6f + rng.nextFloat() * 3.2f;
+            h.patrolX = h.x; h.patrolY = h.y;
+            for (int k = 0; k < 8; k++) {
+                float ang = rng.nextFloat() * 6.2832f;
+                float rr = 40f + rng.nextFloat() * 75f;
+                float wx = postX + (float) Math.cos(ang) * rr;
+                float wy = postY + (float) Math.sin(ang) * rr * 0.75f;
+                if (world.continentAt(wx, wy) != h.continent) continue;
+                if (!world.isWalkable(wx, wy) || world.isOcean(wx, wy)) continue;
+                if (!walkableLine(h.x, h.y, wx, wy)) continue;
+                h.patrolX = wx; h.patrolY = wy;
+                break;
+            }
+        }
+        float dx = h.patrolX - h.x, dy = h.patrolY - h.y;
+        float d = (float) Math.sqrt(dx * dx + dy * dy);
+        if (d > 4f) {
+            float step = Math.min(h.speed * 0.42f * speedMul * dt, d);
+            if (d > 0.001f) moveHuman(h, dx / d * step, dy / d * step);
+            if (Math.abs(dx) > 1f) h.facing = dx < 0 ? -1f : 1f;
+        } else if (h.patrolTimer > 0.6f) {
+            h.patrolTimer = 0.6f;
         }
     }
 

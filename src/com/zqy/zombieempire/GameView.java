@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 
 /** v0.3 横屏极简渲染层：全屏地图 + 轻量悬浮 HUD + 六边形建造范围 + 轮盘 + 设置/关于。 */
 public class GameView extends View {
@@ -47,10 +48,14 @@ public class GameView extends View {
     private float scale = 1f;
     private static final float MIN_ZOOM = 0.35f, MAX_ZOOM = 2.6f;
     private static final int BG_TILE_PX = 32;
+    private static final int CHUNK_TILES = 8;
     private float worldW = 1000f, worldH = 1000f;
 
-    private Bitmap worldBg;
-    private Canvas worldBgCanvas;
+    private final LinkedHashMap<Long, Bitmap> chunkCache = new LinkedHashMap<Long, Bitmap>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<Long, Bitmap> eldest) {
+            return size() > 96;
+        }
+    };
     private Bitmap minimapBmp;
     private String versionName = "0.3.0";
 
@@ -79,6 +84,13 @@ public class GameView extends View {
     private final RectF rebuildRect = new RectF();
     private boolean rebuildVisible = false;
     private final RectF modeRect = new RectF();
+    private final RectF observeRect = new RectF();
+    private final Path eyePath = new Path();
+    private boolean observeMode = false;
+    private Game.Building obsBuilding;
+    private Game.Human obsHuman;
+    private Game.Zombie obsZombie;
+    private final RectF observePanelRect = new RectF();
     private final RectF expeditionRect = new RectF();
     private boolean expeditionVisible = false;
     private final RectF minimapRect = new RectF();
@@ -165,14 +177,19 @@ public class GameView extends View {
 
     private static final String[] HUMAN_SPRITES = buildHumanSpriteNames();
     private static String[] buildHumanSpriteNames() {
-        String[] out = new String[16];
+        ArrayList<String> out = new ArrayList<String>();
         for (int v = 0; v < 4; v++) {
-            out[v * 4] = "villager_" + v + "_a";
-            out[v * 4 + 1] = "villager_" + v + "_b";
-            out[v * 4 + 2] = "soldier_" + v + "_a";
-            out[v * 4 + 3] = "soldier_" + v + "_b";
+            out.add("villager_" + v + "_a");
+            out.add("villager_" + v + "_b");
         }
-        return out;
+        // 士兵按时代换装备：旧石器木棒兽皮 → 新石器石矛麻布 → 青铜剑甲 → 铁剑甲
+        for (int e = 0; e < 4; e++) {
+            for (int v = 0; v < 4; v++) {
+                out.add("soldier_e" + e + "_v" + v + "_a");
+                out.add("soldier_e" + e + "_v" + v + "_b");
+            }
+        }
+        return out.toArray(new String[0]);
     }
 
     private static final int C_TEXT = 0xFFF2F6FA;
@@ -271,8 +288,9 @@ public class GameView extends View {
         creativeMode = false; radialOpen = false; pressing = false;
         panning = false; mapDown = false; pinchActive = false;
         settingsOpen = false; aboutOpen = false;
+        observeMode = false; obsBuilding = null; obsHuman = null; obsZombie = null;
         updateState = UPD_NONE; panelHidden = false;
-        buildWorldBg();
+        buildWorldCaches();
         camX = game.townHallX; camY = game.townHallY;
         clampCamera();
         lastFrameNs = System.nanoTime();
@@ -346,20 +364,9 @@ public class GameView extends View {
         return b != null ? b : sprites.get("tile_grass_0");
     }
 
-    private void buildWorldBg() {
+    private void buildWorldCaches() {
         if (world == null) return;
-        worldBg = Bitmap.createBitmap(world.cols * BG_TILE_PX, world.rows * BG_TILE_PX, Bitmap.Config.RGB_565);
-        worldBgCanvas = new Canvas(worldBg);
-        for (int r = 0; r < world.rows; r++) {
-            for (int c = 0; c < world.cols; c++) {
-                byte t = world.terrainCell(c, r);
-                int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
-                Bitmap b = tileBitmap(t, v);
-                if (b == null) continue;
-                dstRect.set(c * BG_TILE_PX, r * BG_TILE_PX, (c + 1) * BG_TILE_PX, (r + 1) * BG_TILE_PX);
-                worldBgCanvas.drawBitmap(b, null, dstRect, pix);
-            }
-        }
+        chunkCache.clear();
         minimapBmp = Bitmap.createBitmap(world.cols, world.rows, Bitmap.Config.ARGB_8888);
         for (int r = 0; r < world.rows; r++) {
             for (int c = 0; c < world.cols; c++) {
@@ -368,18 +375,58 @@ public class GameView extends View {
         }
     }
 
+    private static long chunkKey(int cx, int cy) { return (((long) cx) << 32) ^ (cy & 0xFFFFFFFFL); }
+
+    /** 按 8×8 格一块懒生成底图（大地图 448×264 格不能整张烘焙进内存） */
+    private Bitmap chunkBitmap(int cx, int cy) {
+        long key = chunkKey(cx, cy);
+        Bitmap bmp = chunkCache.get(key);
+        if (bmp != null) return bmp;
+        int px = CHUNK_TILES * BG_TILE_PX;
+        bmp = Bitmap.createBitmap(px, px, Bitmap.Config.RGB_565);
+        Canvas canvas = new Canvas(bmp);
+        int c0 = cx * CHUNK_TILES, r0 = cy * CHUNK_TILES;
+        for (int dr = 0; dr < CHUNK_TILES; dr++) {
+            for (int dc = 0; dc < CHUNK_TILES; dc++) {
+                int c = c0 + dc, r = r0 + dr;
+                if (c < 0 || r < 0 || c >= world.cols || r >= world.rows) continue;
+                byte t = world.terrainCell(c, r);
+                int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
+                Bitmap b;
+                if (game != null && game.onRoadCell((c + 0.5f) * World.TILE, (r + 0.5f) * World.TILE)) {
+                    String nm = t == World.BRIDGE ? ("tile_bridge_" + ((c + r) & 1)) : ("tile_dirt_" + ((c + r) & 1));
+                    b = sprites.get(nm);
+                    if (b == null) b = tileBitmap(t, v);
+                } else {
+                    b = tileBitmap(t, v);
+                }
+                if (b == null) continue;
+                dstRect.set(dc * BG_TILE_PX, dr * BG_TILE_PX, (dc + 1) * BG_TILE_PX, (dr + 1) * BG_TILE_PX);
+                canvas.drawBitmap(b, null, dstRect, pix);
+            }
+        }
+        chunkCache.put(key, bmp);
+        return bmp;
+    }
+
     private void paintRoadTile(int c, int r) {
-        if (worldBgCanvas == null || world == null) return;
+        if (world == null) return;
         byte ter = world.terrainCell(c, r);
         String name = ter == World.BRIDGE ? ("tile_bridge_" + ((c + r) & 1)) : ("tile_dirt_" + ((c + r) & 1));
         Bitmap b = sprites.get(name);
         if (b == null) return;
-        dstRect.set(c * BG_TILE_PX, r * BG_TILE_PX, (c + 1) * BG_TILE_PX, (r + 1) * BG_TILE_PX);
-        worldBgCanvas.drawBitmap(b, null, dstRect, pix);
+        int cc = c / CHUNK_TILES, cr = r / CHUNK_TILES;
+        Bitmap chunk = chunkBitmap(cc, cr);
+        if (chunk == null) return;
+        Canvas canvas = new Canvas(chunk);
+        int lc = c - cc * CHUNK_TILES;
+        int lr = r - cr * CHUNK_TILES;
+        dstRect.set(lc * BG_TILE_PX, lr * BG_TILE_PX, (lc + 1) * BG_TILE_PX, (lr + 1) * BG_TILE_PX);
+        canvas.drawBitmap(b, null, dstRect, pix);
     }
 
     private void drainRoadEvents() {
-        if (game == null || worldBgCanvas == null) return;
+        if (game == null) return;
         while (!game.roadEvents.isEmpty()) {
             int[] rc = game.roadEvents.remove(0);
             paintRoadTile(rc[0], rc[1]);
@@ -395,7 +442,7 @@ public class GameView extends View {
 
     // ================== 镜头/六边形 ==================
     private void clampCamera() {
-        if (worldBg == null) return;
+        if (world == null) return;
         float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
         if (halfW * 2f >= worldW) camX = worldW * 0.5f;
         else camX = clamp(camX, halfW, worldW - halfW);
@@ -449,12 +496,13 @@ public class GameView extends View {
     // ================== 绘制入口 ==================
     @Override
     protected void onDraw(Canvas c) {
-        if (game == null || worldBg == null) { c.drawColor(0xFF0A1016); return; }
+        if (game == null || world == null) { c.drawColor(0xFF0A1016); return; }
         c.drawColor(0xFF0A1016);
         drainRoadEvents();
         scale = ppu;
         drawMap(c);
         drawHud(c);
+        if (observeMode) drawObserver(c);
         if (settingsOpen || aboutOpen) drawSettings(c);
         if (radialOpen) drawRadial(c);
         if (updateState != UPD_NONE && !panelHidden) drawUpdateOverlay(c);
@@ -469,7 +517,18 @@ public class GameView extends View {
         float bgScale = ppu / bgPxPerWorld;
         c.translate(viewW * 0.5f - camX * ppu, viewH * 0.5f - camY * ppu);
         c.scale(bgScale, bgScale);
-        c.drawBitmap(worldBg, 0f, 0f, pix);
+        float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
+        float chunkWorld = CHUNK_TILES * World.TILE;
+        int cc0 = Math.max(0, (int) Math.floor((camX - halfW) / chunkWorld));
+        int cc1 = Math.min((world.cols - 1) / CHUNK_TILES, (int) Math.floor((camX + halfW) / chunkWorld));
+        int cr0 = Math.max(0, (int) Math.floor((camY - halfH) / chunkWorld));
+        int cr1 = Math.min((world.rows - 1) / CHUNK_TILES, (int) Math.floor((camY + halfH) / chunkWorld));
+        for (int cy = cr0; cy <= cr1; cy++) {
+            for (int cx = cc0; cx <= cc1; cx++) {
+                Bitmap bmp = chunkBitmap(cx, cy);
+                c.drawBitmap(bmp, cx * CHUNK_TILES * BG_TILE_PX, cy * CHUNK_TILES * BG_TILE_PX, pix);
+            }
+        }
         c.restore();
         drawWaterShimmer(c);
         drawHexZone(c);
@@ -770,7 +829,10 @@ public class GameView extends View {
         } else {
             int hv = h.variant % 4;
             if (hv < 0) hv = 0;
-            if (h.type == Game.H_SOLDIER) name = "soldier_" + hv + (frame == 0 ? "_a" : "_b");
+            if (h.type == Game.H_SOLDIER) {
+                int er = Math.max(0, Math.min(3, game.era));
+                name = "soldier_e" + er + "_v" + hv + (frame == 0 ? "_a" : "_b");
+            }
             else name = "villager_" + hv + (frame == 0 ? "_a" : "_b");
         }
         float lunge = h.attackAnim > 0f ? h.facing * h.attackAnim * 24f : 0f;
@@ -992,6 +1054,8 @@ public class GameView extends View {
             drawMinimapAndZoom(c, mT + dp(30), mR);
             rebuildVisible = false;
             modeRect.setEmpty();
+            observeRect.setEmpty();
+            observePanelRect.setEmpty();
             expeditionVisible = false;
             return;
         }
@@ -1020,6 +1084,7 @@ public class GameView extends View {
         // 右下：建造模式按钮（现在所有建筑都只能从建造模式的六边形轮盘里选）
         float bw2 = dp(52), bh3 = dp(44);
         modeRect.set(mR - bw2, mB - bh3, mR, mB);
+        observeRect.set(modeRect.left - dp(4) - bw2, mB - bh3, modeRect.left - dp(4), mB);
         fillPaint.setColor(creativeMode ? 0xB02F4A3A : 0x8C0E1820);
         c.drawRoundRect(modeRect, dp(10), dp(10), fillPaint);
         if (creativeMode) {
@@ -1032,6 +1097,21 @@ public class GameView extends View {
         textPaint.setTextSize(dp(8.2f));
         textPaint.setColor(creativeMode ? C_GOLD : C_TEXT);
         c.drawText(creativeMode ? "退出" : "建造", modeRect.centerX(), modeRect.bottom - dp(5), textPaint);
+
+        // 观察者模式按钮（在建造旁边，单词简化成“观察”）
+        fillPaint.setColor(observeMode ? 0xB0283D4E : 0x8C0E1820);
+        c.drawRoundRect(observeRect, dp(10), dp(10), fillPaint);
+        if (observeMode) {
+            strokePaint.setColor(0xFFE2C15A);
+            strokePaint.setStrokeWidth(dp(1.6f));
+            c.drawRoundRect(observeRect, dp(10), dp(10), strokePaint);
+        }
+        drawEyeIcon(c, observeRect.centerX(), observeRect.top + dp(16), dp(16),
+                observeMode ? C_GOLD : C_TEXT);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTextSize(dp(8.2f));
+        textPaint.setColor(observeMode ? C_GOLD : C_TEXT);
+        c.drawText("观察", observeRect.centerX(), observeRect.bottom - dp(5), textPaint);
 
         // 远征按钮（有码头时）
         boolean hasDock = false;
@@ -1048,13 +1128,18 @@ public class GameView extends View {
             c.drawText("远征", expeditionRect.centerX(), expeditionRect.bottom - dp(4), textPaint);
         }
 
-        // 建造模式提示（轻量，仅进入建造模式时显示）
+        // 模式提示（轻量，仅进入建造/观察模式时显示）
         if (creativeMode) {
             String hint2 = "长按六边形弹出轮盘 · 滑动选择 · 松手建造";
             textPaint.setTextSize(dp(9f));
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setColor(0xB0C7D3DE);
             c.drawText(hint2, viewW * 0.5f, mB - dp(5), textPaint);
+        } else if (observeMode) {
+            textPaint.setTextSize(dp(9f));
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setColor(0xB0C7D3DE);
+            c.drawText("观察者模式：点击建筑或人类/僵尸查看详情 · 拖动平移", viewW * 0.5f, mB - dp(5), textPaint);
         }
     }
 
@@ -1368,6 +1453,127 @@ public class GameView extends View {
         iconPaint.setAlpha(255);
     }
 
+    // ================== 观察者模式 ==================
+    private void drawEyeIcon(Canvas c, float cx, float cy, float h, int color) {
+        eyePath.reset();
+        float w = h * 1.55f;
+        eyePath.moveTo(cx - w * 0.5f, cy);
+        eyePath.quadTo(cx, cy - h * 0.62f, cx + w * 0.5f, cy);
+        eyePath.quadTo(cx, cy + h * 0.62f, cx - w * 0.5f, cy);
+        eyePath.close();
+        strokePaint.setColor(color);
+        strokePaint.setStrokeWidth(dp(1.5f));
+        c.drawPath(eyePath, strokePaint);
+        fillPaint.setColor(color);
+        c.drawCircle(cx, cy, h * 0.22f, fillPaint);
+    }
+
+    private void drawObserver(Canvas c) {
+        if (game == null) return;
+        String body;
+        if (obsBuilding != null) body = game.buildingSummary(obsBuilding);
+        else if (obsHuman != null) body = game.humanSummary(obsHuman);
+        else if (obsZombie != null) body = game.zombieSummary(obsZombie);
+        else body = "点击建筑 · 人类 · 僵尸 查看详情\n建筑：作用 / 产量 / 耐久 / 造价\n角色：武器 / 状态 / 生命\n拖动平移 · 双指缩放";
+
+        float pw = Math.min(dp(320f), viewW * 0.48f);
+        float left = safeL();
+        float top = safeT() + dp(52f);
+        float maxH = safeB() - top - dp(34f);
+        if (maxH < dp(90f)) { top = safeT(); maxH = safeB() - top - dp(34f); }
+
+        textPaint.setTypeface(boldFace);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        textPaint.setTextSize(dp(9.2f));
+        float wrapW = pw - dp(22f);
+        ArrayList<String> lines = wrapText(body.trim(), (int) wrapW);
+        float lineH = dp(12.4f), headH = dp(25f), padB = dp(9f);
+        int maxLines = Math.max(1, (int) ((maxH - headH - padB - dp(12f)) / lineH));
+        boolean cut = lines.size() > maxLines;
+        if (cut) lines = new ArrayList<String>(lines.subList(0, maxLines));
+        float h = headH + lines.size() * lineH + padB + (cut ? dp(10f) : 0f);
+        observePanelRect.set(left, top, left + pw, top + h);
+        fillPaint.setColor(0xE60E1820);
+        c.drawRoundRect(observePanelRect, dp(10), dp(10), fillPaint);
+        strokePaint.setColor(0x99FFD76A);
+        strokePaint.setStrokeWidth(dp(1.2f));
+        c.drawRoundRect(observePanelRect, dp(10), dp(10), strokePaint);
+
+        textPaint.setColor(C_GOLD);
+        textPaint.setTextSize(dp(10.5f));
+        c.drawText("观察者模式", left + dp(10f), top + dp(16.5f), textPaint);
+        textPaint.setTextSize(dp(8.2f));
+        textPaint.setColor(C_MUTED);
+        textPaint.setTextAlign(Paint.Align.RIGHT);
+        c.drawText("点空白取消", left + pw - dp(10f), top + dp(16f), textPaint);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+
+        float ty = top + headH + dp(9f);
+        textPaint.setTextSize(dp(9.2f));
+        for (int i = 0; i < lines.size(); i++) {
+            String ln = lines.get(i);
+            boolean key = ln.startsWith("作用") || ln.startsWith("武器") || ln.startsWith("状态")
+                    || ln.startsWith("攻击") || ln.startsWith("生命") || ln.startsWith("工具");
+            textPaint.setColor(key ? 0xFFD9E7F2 : 0xFFC6D4E0);
+            c.drawText(ln, left + dp(10f), ty, textPaint);
+            ty += lineH;
+        }
+        if (cut) {
+            textPaint.setColor(C_MUTED);
+            c.drawText("…", left + dp(10f), ty, textPaint);
+        }
+    }
+
+    private void toggleObserve() {
+        observeMode = !observeMode;
+        creativeMode = false; radialOpen = false;
+        mapDown = false; panning = false; pressing = false;
+        if (observeMode) {
+            obsBuilding = null; obsHuman = null; obsZombie = null;
+            game.say("观察者模式：点击建筑或人类/僵尸查看详情");
+        } else {
+            obsBuilding = null; obsHuman = null; obsZombie = null;
+            observePanelRect.setEmpty();
+            game.say("退出观察者模式");
+        }
+        game.messageTime = 2.6f;
+    }
+
+    private void pickObserve(float wx, float wy) {
+        float bestQ = 1e9f;
+        int kind = 0;
+        Game.Building pb = null;
+        Game.Human ph = null;
+        Game.Zombie pz = null;
+        for (Game.Building b : game.buildings) {
+            if (!b.alive) continue;
+            float cx = b.x, cy = b.y - Game.B_SPRITE_H[b.type] * 0.42f;
+            float rx = Math.max(Game.B_SPRITE_W[b.type] * 0.62f, 16f);
+            float ry = Math.max(Game.B_SPRITE_H[b.type] * 0.62f, 16f);
+            float nx = (wx - cx) / rx, ny = (wy - cy) / ry;
+            float q = nx * nx + ny * ny;
+            if (q <= 1f && q < bestQ) { bestQ = q; kind = 1; pb = b; }
+        }
+        for (Game.Human h : game.humans) {
+            if (!h.alive) continue;
+            float cx = h.x, cy = h.y - 15f;
+            float nx = (wx - cx) / 19f, ny = (wy - cy) / 22f;
+            float q = nx * nx + ny * ny;
+            if (q <= 1f && q < bestQ) { bestQ = q; kind = 2; ph = h; }
+        }
+        for (Game.Zombie z : game.zombies) {
+            if (!z.alive) continue;
+            float cx = z.x, cy = z.y - 14f;
+            float rr = Math.max(18f, Game.Z_SPRITE_H[z.type] * 0.62f);
+            float nx = (wx - cx) / rr, ny = (wy - cy) / rr;
+            float q = nx * nx + ny * ny;
+            if (q <= 1f && q < bestQ) { bestQ = q; kind = 3; pz = z; }
+        }
+        obsBuilding = kind == 1 ? pb : null;
+        obsHuman = kind == 2 ? ph : null;
+        obsZombie = kind == 3 ? pz : null;
+    }
+
     // ================== 更新弹窗/提示 ==================
     public void showToast(String s) {
         systemToast = s;
@@ -1490,6 +1696,11 @@ public class GameView extends View {
     // ================== 触控 ==================
     private void toggleCreative() {
         creativeMode = !creativeMode;
+        if (creativeMode) {
+            observeMode = false;
+            obsBuilding = null; obsHuman = null; obsZombie = null;
+            observePanelRect.setEmpty();
+        }
         radialOpen = false; mapDown = false; panning = false; pressing = false;
         if (creativeMode) {
             game.say("建造模式：长按绿色六边形弹出轮盘，按住滑动选择建筑，松手建造（消耗木材）");
@@ -1520,6 +1731,7 @@ public class GameView extends View {
                 if (zoomInRect.contains(x, y)) { setZoom(zoom * 1.25f); return true; }
                 if (zoomOutRect.contains(x, y)) { setZoom(zoom / 1.25f); return true; }
                 if (homeRect.contains(x, y)) { camX = game.townHallX; camY = game.townHallY; clampCamera(); return true; }
+                if (observeMode && observePanelRect.contains(x, y)) return true;
                 if (game.awaitingMain) {
                     // 点草地放置主建筑；避开顶部 HUD 和底部提示条，别把主建筑建在界面下面
                     if (y > safeT() + dp(52) && y < safeB() - dp(40)) {
@@ -1528,6 +1740,7 @@ public class GameView extends View {
                     return true;
                 }
                 if (expeditionVisible && expeditionRect.contains(x, y)) { game.startExpedition(); return true; }
+                if (observeRect.contains(x, y)) { toggleObserve(); return true; }
                 if (modeRect.contains(x, y)) { toggleCreative(); return true; }
                 gestureDownX = x; gestureDownY = y; lastX = x; lastY = y;
                 gestureMoved = false; panning = false; mapDown = true;
@@ -1593,7 +1806,8 @@ public class GameView extends View {
                     mapDown = false;
                     pressing = false;
                     if (!panning && !gestureMoved) {
-                        if (!creativeMode) game.setRally(wxAt(x), wyAt(y));
+                        if (observeMode) pickObserve(wxAt(x), wyAt(y));
+                        else if (!creativeMode) game.setRally(wxAt(x), wyAt(y));
                     }
                     panning = false;
                     return true;
