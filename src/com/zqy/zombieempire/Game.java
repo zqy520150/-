@@ -24,9 +24,9 @@ public class Game {
     public static final float[] B_HP = {700f, 170f, 240f, 110f, 95f, 160f, 190f, 150f, 130f, 170f, 150f, 200f};
     public static final String[] B_NAMES = {"市政厅", "箭塔", "兵营", "民居", "农田",
             "伐木场", "采石场", "拒马", "火盆", "牧场", "猎人小屋", "码头"};
-    /** 创造模式轮盘里的特殊建筑顺序 */
-    public static final int[] SPECIAL_TYPES = {LUMBER_CAMP, RANCH, HUNTER_LODGE,
-            DOCK, BARRICADE, BRAZIER};
+    /** 建造模式六边形轮盘里的全部建筑（基础建筑也走轮盘） */
+    public static final int[] SPECIAL_TYPES = {HOUSE, FARM, TOWER, BARRACKS, RANCH,
+            HUNTER_LODGE, LUMBER_CAMP, DOCK, BARRICADE, BRAZIER};
     /** 创造模式六边形边长（世界单位，尖顶朝上） */
     public static final float HEX_R = 27f;
     public static final float TREE_GROW_TIME = 26f;
@@ -104,6 +104,9 @@ public class Game {
         public boolean big, alive = true;
         public int chops;
         public float shake;
+        public boolean falling;
+        public float fallT;
+        public float hurtFlash;
     }
 
     /** 掉在地上的种子，村民会捡走并种成树苗 */
@@ -207,7 +210,6 @@ public class Game {
         public Building townHall;
     }
 
-    private static class PendingSpawn { int type; float time; int portal; }
     private static class PendingInfect { float x, y, delay; }
 
     // ================== 状态 ==================
@@ -217,10 +219,7 @@ public class Game {
     public float materials, food;
     public float gameTime;
     public int era;
-    public int wave;
-    public float nextWaveIn;
-    public float waveSpawningLeft;
-    public int maxWaveReached, kills, zombiesSpawnedTotal, buildingsLostTotal;
+    public int kills, zombiesSpawnedTotal, buildingsLostTotal;
     public boolean hasRally;
     public float rallyX, rallyY;
     public boolean townHallDestroyed;
@@ -238,6 +237,7 @@ public class Game {
     public final ArrayList<Seed> seeds = new ArrayList<Seed>();
     public final ArrayList<Berry> berries = new ArrayList<Berry>();
     public final int[] nestLevel = new int[12];
+    public final float[] nestSpawnTimer = new float[12];
     /** 开局先免费放一座主建筑（市政厅），放好之前不刷僵尸、不耗食物 */
     public boolean awaitingMain = true;
     public final ArrayList<Projectile> projectiles = new ArrayList<Projectile>();
@@ -266,7 +266,6 @@ public class Game {
     public float focusX, focusY;
     public boolean focusPending = false;
 
-    private final ArrayList<PendingSpawn> pendingSpawns = new ArrayList<PendingSpawn>();
     private final ArrayList<PendingInfect> pendingInfects = new ArrayList<PendingInfect>();
     private static final int MAX_DECALS = 90;
     private static final int MAX_PARTICLES = 200;
@@ -326,8 +325,6 @@ public class Game {
         return Math.max(1, (int) ((6f + 2f * extra) * toolMul() + 0.5f));
     }
 
-    public boolean isWaveSpawning() { return !pendingSpawns.isEmpty() || waveSpawningLeft > 0f; }
-
     public void say(String s) { message = s; messageTime = 2.6f; }
 
     public void setRally(float x, float y) {
@@ -359,17 +356,13 @@ public class Game {
         trees.clear(); seeds.clear(); berries.clear();
         projectiles.clear(); decals.clear(); particles.clear(); texts.clear();
         ships.clear(); colonies.clear();
-        pendingSpawns.clear(); pendingInfects.clear(); roadEvents.clear();
+        pendingInfects.clear(); roadEvents.clear();
         materials = START_MATERIALS;
         food = START_FOOD;
         awaitingMain = true;
-        for (int i = 0; i < nestLevel.length; i++) nestLevel[i] = 1;
+        for (int i = 0; i < nestLevel.length; i++) { nestLevel[i] = 1; nestSpawnTimer[i] = 16f + rng.nextFloat() * 8f; }
         era = 0;
         gameTime = 0f;
-        wave = 0;
-        nextWaveIn = 14f;
-        waveSpawningLeft = 0f;
-        maxWaveReached = 0;
         kills = 0;
         hasRally = false;
         townHallDestroyed = false;
@@ -441,9 +434,9 @@ public class Game {
         seedResourcesAround(x, y);
         relocatePortalsAway(x, y, 0);
         initRoads();
-        nextWaveIn = 30f;
-        wave = 0;
-        waveSpawningLeft = 0f;
+        for (int i = 0; i < portalCount; i++) {
+            if (portalContinent[i] == 0) nestSpawnTimer[i] = 14f + rng.nextFloat() * 8f;
+        }
         focusX = x; focusY = y; focusPending = true;
         say("主建筑落成！村民会砍树、捡种子种树、采浆果；攒木材再建民居、箭塔、农田与兵营");
         messageTime = 4.5f;
@@ -666,8 +659,10 @@ public class Game {
         return true;
     }
 
-    private void fellTree(Tree t, Human h) {
+    private void finishFellTree(Tree t) {
+        if (!t.alive) return;
         t.alive = false;
+        t.falling = false;
         int wood = woodPerTree();
         materials += wood;
         if (materials > 99999f) materials = 99999f;
@@ -694,15 +689,20 @@ public class Game {
             sd.y = clamp(t.y + rng.nextFloat() * 10f - 5f, 6f, worldH - 6f);
             seeds.add(sd);
         }
-        if (h != null) h.plantX = h.plantX;
     }
 
     private void updateTrees(float dt) {
         for (int i = 0; i < trees.size(); i++) {
             Tree t = trees.get(i);
             if (!t.alive) continue;
-            if (t.grow < TREE_GROW_TIME) t.grow = Math.min(TREE_GROW_TIME, t.grow + dt);
+            if (t.hurtFlash > 0f) t.hurtFlash -= dt;
             if (t.shake > 0f) t.shake -= dt;
+            if (t.falling) {
+                t.fallT += dt;
+                if (t.fallT >= 0.55f) finishFellTree(t);
+                continue;
+            }
+            if (t.grow < TREE_GROW_TIME) t.grow = Math.min(TREE_GROW_TIME, t.grow + dt);
         }
     }
 
@@ -947,6 +947,32 @@ public class Game {
         return (c >= 0 && c < continentNames.length) ? continentNames[c] : "未知大陆";
     }
 
+    // ================== 建造模式轮盘 ==================
+    /** 轮盘建筑统一价格（木材） */
+    public static int wheelCost(int type) {
+        return (type >= TOWER && type <= FARM) ? B_COST[type] : B_MAT_COST[type];
+    }
+
+    public String wheelPlacementError(int type, float x, float y) {
+        if (inBuildZone(x, y) == false) {
+            if (type == DOCK) {
+                int ci = world.continentAt(x, y);
+                if (ci < 0 || !continentActive[ci]) return "码头要建在已殖民大陆的海边";
+            } else {
+                return "超出建造范围（多建民居、增加人口可扩大范围）";
+            }
+        }
+        if (type >= TOWER && type <= FARM) return placementError(type, x, y);
+        return specialPlacementError(type, x, y);
+    }
+
+    public boolean tryPlaceWheel(int type, float x, float y) {
+        String err = wheelPlacementError(type, x, y);
+        if (err != null) { say(err); return false; }
+        if (type >= TOWER && type <= FARM) return tryPlace(type, x, y);
+        return tryPlaceSpecial(type, x, y);
+    }
+
     // ================== 远征殖民 ==================
     public String expeditionError() {
         boolean hasDock = false;
@@ -1036,6 +1062,9 @@ public class Game {
         spawnHuman(H_SOLDIER, col.townHall, bx + rng.nextFloat() * 30f - 15f, by + 18f);
         seedResourcesAround(bx, by);
         relocatePortalsAway(bx, by, ci);
+        for (int i = 0; i < portalCount; i++) {
+            if (portalContinent[i] == ci) nestSpawnTimer[i] = 12f + rng.nextFloat() * 8f;
+        }
         // 新殖民地前的小路
         markRoadLine(bx, by, bx + 90f, by + 60f);
         markRoadLine(bx, by, bx - 90f, by + 60f);
@@ -1050,16 +1079,7 @@ public class Game {
         return n;
     }
 
-    // ================== 波次 ==================
-    public static int[] waveComposition(int n) {
-        int total = 4 + (int) (n * 1.6f);
-        int brutes = n >= 5 ? Math.min(6, 1 + (n - 5) / 4) : 0;
-        int spitters = n >= 7 ? Math.min(5, 1 + (n - 7) / 3) : 0;
-        int runners = n >= 3 ? Math.min((int) (total * 0.4f), (n - 1) * 2) : 0;
-        int walkers = Math.max(1, total - brutes - spitters - runners);
-        return new int[]{walkers, runners, brutes, spitters};
-    }
-
+    // ================== 僵尸聚落（持续缓慢出怪，无波次） ==================
     private float hpScaleFor(int w) {
         w = Math.max(1, w);
         return 1f + 0.12f * (w - 1) + 0.0025f * (w - 1) * (w - 1);
@@ -1070,74 +1090,40 @@ public class Game {
         return 1f + 0.055f * (w - 1) + 0.0007f * w * w;
     }
 
-    public void startWave(int n) {
-        wave = n;
-        if (n > maxWaveReached) maxWaveReached = n;
-        ArrayList<Integer> list = new ArrayList<Integer>();
-        int[] comp = waveComposition(n);
-        for (int i = 0; i < comp[0]; i++) list.add(Z_WALKER);
-        for (int i = 0; i < comp[1]; i++) list.add(Z_RUNNER);
-        for (int i = 0; i < comp[2]; i++) list.add(Z_BRUTE);
-        for (int i = 0; i < comp[3]; i++) list.add(Z_SPITTER);
-        for (int i = list.size() - 1; i > 0; i--) {
-            int j = rng.nextInt(i + 1);
-            int t = list.get(i); list.set(i, list.get(j)); list.set(j, t);
+    /** 僵尸聚落随时间慢慢扩建（Lv.1..6），并一个一个地慢慢走出僵尸；没有波次概念 */
+    private void updateZombieNests(float dt) {
+        int wantLevel = Math.min(6, 1 + (int) (gameTime / 80f));
+        boolean grew = false;
+        for (int i = 0; i < portalCount; i++) {
+            if (!continentActive[portalContinent[i]]) continue;
+            if (nestLevel[i] < wantLevel) { nestLevel[i] = wantLevel; grew = true; }
         }
-        float duration = Math.min(10f, 2.5f + n * 0.35f);
-        int m = list.size();
-        // 只从已经殖民的大陆的墓地出怪
-        ArrayList<Integer> activePortals = new ArrayList<Integer>();
-        for (int i = 0; i < portalCount; i++) if (continentActive[portalContinent[i]]) activePortals.add(i);
-        if (activePortals.isEmpty()) activePortals.add(0);
-        for (int i = 0; i < m; i++) {
-            PendingSpawn p = new PendingSpawn();
-            p.type = list.get(i);
-            p.time = m <= 1 ? 0f : duration * i / (m - 1);
-            p.portal = activePortals.get(rng.nextInt(activePortals.size()));
-            pendingSpawns.add(p);
+        if (grew) {
+            say("僵尸聚落慢慢扩建到了 Lv." + wantLevel + "，骨堆越来越多……");
+            messageTime = 2.6f;
         }
-        waveSpawningLeft = duration;
-        nextWaveIn = duration + Math.max(7f, 16f - n * 0.35f);
-        String extra = "";
-        if (n == 3) extra = " 疾行者出现了！";
-        else if (n == 5) extra = " 巨尸出现了！";
-        else if (n == 7) extra = " 喷吐者出现了！";
-        // 每次波次推进，僵尸聚落（墓地）会“扩建”：等级提升、周围长出新的骨堆建筑
-        if (n >= 4 && n % 4 == 0) {
-            boolean grew = false;
-            for (int i = 0; i < portalCount; i++) {
-                if (!continentActive[portalContinent[i]]) continue;
-                if (nestLevel[i] < 6) { nestLevel[i]++; grew = true; }
-            }
-            if (grew) extra += " 僵尸聚落扩建了！";
+        for (int i = 0; i < portalCount; i++) {
+            if (!continentActive[portalContinent[i]]) continue;
+            nestSpawnTimer[i] -= dt;
+            if (nestSpawnTimer[i] > 0f) continue;
+            if (aliveZombies() >= MAX_ZOMBIES) { nestSpawnTimer[i] = 2.5f; continue; }
+            int lvl = nestLevel[i];
+            nestSpawnTimer[i] = Math.max(4.5f, 16f - 1.8f * (lvl - 1)) + rng.nextFloat() * 3f;
+            spawnFromNest(i);
         }
-        say("第 " + n + " 波僵尸来袭！" + extra);
-        messageTime = 2.8f;
     }
 
-    private void updateWaves(float dt) {
-        if (wave == 0) {
-            nextWaveIn -= dt;
-            if (nextWaveIn <= 0f) startWave(1);
-            return;
-        }
-        if (waveSpawningLeft > 0f) waveSpawningLeft -= dt;
-        nextWaveIn -= dt;
-        if (waveSpawningLeft <= 0f && pendingSpawns.isEmpty() && nextWaveIn <= 0f) startWave(wave + 1);
-    }
-
-    private void updatePendingSpawns(float dt) {
-        for (int i = pendingSpawns.size() - 1; i >= 0; i--) {
-            PendingSpawn p = pendingSpawns.get(i);
-            p.time -= dt;
-            if (p.time > 0f) continue;
-            if (aliveZombies() >= MAX_ZOMBIES) { p.time = 0.4f; continue; }
-            float sx = portalX[p.portal] + rng.nextFloat() * 44f - 22f;
-            float sy = portalY[p.portal] - 6f - rng.nextFloat() * 16f;
-            int lvl = Math.min(6, nestLevel[p.portal] + (wave >= 6 ? 1 : 0) + (wave >= 11 ? 1 : 0));
-            spawnZombieAt(p.type, sx, sy, Math.max(1, wave), portalContinent[p.portal], lvl);
-            pendingSpawns.remove(i);
-        }
+    private void spawnFromNest(int portal) {
+        int lvl = nestLevel[portal];
+        float r = rng.nextFloat();
+        int type = Z_WALKER;
+        if (lvl >= 4 && r < 0.15f) type = Z_SPITTER;
+        else if (lvl >= 3 && r < 0.28f) type = Z_BRUTE;
+        else if (lvl >= 2 && r < 0.46f) type = Z_RUNNER;
+        int level = Math.min(6, lvl + (rng.nextFloat() < 0.25f ? 1 : 0));
+        float sx = portalX[portal] + rng.nextFloat() * 44f - 22f;
+        float sy = portalY[portal] - 6f - rng.nextFloat() * 16f;
+        spawnZombieAt(type, sx, sy, 1, portalContinent[portal], level);
     }
 
     public Zombie spawnZombieAt(int type, float x, float y, int waveForStats, int continent) {
@@ -1247,8 +1233,7 @@ public class Game {
         }
         checkEraAdvance();
 
-        updateWaves(dt);
-        updatePendingSpawns(dt);
+        updateZombieNests(dt);
         updateBuildings(dt);
         updateRoads(dt);
         updateShips(dt);
@@ -1598,7 +1583,7 @@ public class Game {
                 break;
             case 1: { // 走向树
                 Tree t = h.targetTree;
-                if (t == null || !t.alive || t.grow < TREE_GROW_TIME) { h.jobState = 0; break; }
+                if (t == null || !t.alive || t.falling || t.grow < TREE_GROW_TIME) { h.jobState = 0; break; }
                 float dx = t.x - h.x, dy = t.y - h.y;
                 float d = (float) Math.sqrt(dx * dx + dy * dy);
                 h.facing = dx < 0 ? -1f : 1f;
@@ -1615,16 +1600,19 @@ public class Game {
             }
             case 2: { // 砍树
                 Tree t = h.targetTree;
-                if (t == null || !t.alive) { h.jobState = 0; break; }
+                if (t == null || !t.alive || t.falling) { h.jobState = 0; break; }
                 h.workTimer -= dt;
-                t.shake = Math.max(t.shake, 0.12f);
                 if (h.workTimer <= 0f) {
                     t.chops++;
+                    t.shake = Math.max(t.shake, 0.12f);
+                    t.hurtFlash = 0.16f; // 每砍一下，树身发一下白光
                     h.attackAnim = 0.2f;
                     addParticle(PART_DUST, t.x + rng.nextFloat() * 12f - 6f, t.y - 20f,
                             rng.nextFloat() * 16f - 8f, -8f - rng.nextFloat() * 8f);
                     if (t.chops >= 3) {
-                        fellTree(t, h);
+                        // 砍够 3 下：先播放倒下过场动画，结束后再结算木材/种子
+                        t.falling = true;
+                        t.fallT = 0f;
                         h.targetTree = null;
                         h.jobState = 0;
                     } else {
@@ -1788,7 +1776,7 @@ public class Game {
         Tree bestTree = null;
         bestD = 460f * 460f;
         for (Tree t : trees) {
-            if (!t.alive || t.grow < TREE_GROW_TIME || world.continentAt(t.x, t.y) != h.continent) continue;
+            if (!t.alive || t.falling || t.grow < TREE_GROW_TIME || world.continentAt(t.x, t.y) != h.continent) continue;
             float dx = t.x - h.x, dy = t.y - h.y;
             float d2 = dx * dx + dy * dy;
             if (d2 < bestD) { bestD = d2; bestTree = t; }
@@ -2240,7 +2228,7 @@ public class Game {
             pi.delay -= dt;
             if (pi.delay <= 0f) {
                 if (aliveZombies() < MAX_ZOMBIES) {
-                    spawnZombieAt(Z_WALKER, pi.x, pi.y, Math.max(1, wave), world.continentAt(pi.x, pi.y));
+                    spawnZombieAt(Z_WALKER, pi.x, pi.y, 1, world.continentAt(pi.x, pi.y), 1);
                     addParticle(PART_SPARK, pi.x, pi.y - 10f, 0f, -10f);
                 }
                 pendingInfects.remove(i);
