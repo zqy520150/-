@@ -346,7 +346,7 @@ public class GameView extends View {
     private Bitmap tileBitmap(byte t, int variant) {
         String name;
         switch (t) {
-            case World.DEEP: name = "tile_deep_0"; break;
+            case World.DEEP: name = "tile_deep_" + (variant & 1); break;
             case World.OCEAN: name = "tile_ocean_" + (variant & 1); break;
             case World.SHALLOW: name = "tile_shallow_" + (variant & 1); break;
             case World.RIVER: name = "tile_river_" + (variant & 1); break;

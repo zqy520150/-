@@ -56,6 +56,11 @@ public class World {
         if (inBounds(c, r)) terrain[r * COLS + c] = t;
     }
 
+    /** 内部生成用：不改动 public setTerrainCell 语义 */
+    private void terrainCellSet(int c, int r, byte t) {
+        if (inBounds(c, r)) terrain[r * COLS + c] = t;
+    }
+
     public byte terrainAt(float x, float y) {
         int c = (int) Math.floor(x / TILE);
         int r = (int) Math.floor(y / TILE);
@@ -205,10 +210,14 @@ public class World {
                 else if (edge < 4) best -= (4 - edge) * 0.18f;
                 // 零散小岛（远离大陆的海面上）
                 if (best < -0.30f && edge > 6) {
-                    float isle = fbm(x * 0.18f + 21f, y * 0.18f + 4f, 3, s2 + 47) - 0.76f;
+                    float isle = fbm(x * 0.18f + 21f, y * 0.18f + 4f, 3, s2 + 47) - 0.78f;
                     if (isle > 0f) {
-                        best = isle * 2.4f;
-                        bi = 3 + (c * 31 + r * 17) % 2;
+                        // 只有真正冒出水面成为小岛团（>=0.12）才保留，避免海上出现无意义的水色斑块
+                        float iv = isle * 3.6f + 0.02f;
+                        if (iv > 0.12f) {
+                            best = iv;
+                            bi = 3 + (c * 31 + r * 17) % 2;
+                        }
                     }
                 }
                 value[r * COLS + c] = best;
@@ -237,6 +246,56 @@ public class World {
                 }
                 terrain[id] = t;
                 continent[id] = (byte) cid;
+            }
+        }
+
+        // 清理海上孤立的浅海斑块：周围 2 格没有任何陆地的浅海改回海洋，
+        // 避免大洋中间出现莫名其妙的浅蓝色小方块
+        for (int pass = 0; pass < 2; pass++) {
+            for (int r = 0; r < ROWS; r++) {
+                for (int c = 0; c < COLS; c++) {
+                    if (terrainCell(c, r) != SHALLOW) continue;
+                    boolean nearLand = false;
+                    for (int dr = -2; dr <= 2 && !nearLand; dr++) {
+                        for (int dc = -2; dc <= 2; dc++) {
+                            byte tt = terrainCell(c + dc, r + dr);
+                            if (tt != SHALLOW && !isOceanTerrain(tt)) { nearLand = true; break; }
+                        }
+                    }
+                    if (!nearLand) terrainCellSet(c, r, OCEAN);
+                }
+            }
+        }
+        // 其余略远离陆地的浅海也渐渐变回海洋，让大陆架更自然
+        for (int pass = 0; pass < 1; pass++) {
+            for (int r = 0; r < ROWS; r++) {
+                for (int c = 0; c < COLS; c++) {
+                    if (terrainCell(c, r) != SHALLOW) continue;
+                    boolean land1 = false;
+                    for (int dr = -1; dr <= 1 && !land1; dr++)
+                        for (int dc = -1; dc <= 1; dc++) {
+                            byte tt = terrainCell(c + dc, r + dr);
+                            if (tt != SHALLOW && !isOceanTerrain(tt)) { land1 = true; break; }
+                        }
+                    if (!land1) terrainCellSet(c, r, OCEAN);
+                }
+            }
+        }
+
+        // 清理大洋里孤立的“较浅海水”斑块（四周 3 格内没有陆地/浅海）→ 还原为深海
+        for (int pass = 0; pass < 2; pass++) {
+            for (int r = 0; r < ROWS; r++) {
+                for (int c = 0; c < COLS; c++) {
+                    if (terrainCell(c, r) != OCEAN) continue;
+                    boolean nearShore = false;
+                    for (int dr = -3; dr <= 3 && !nearShore; dr++) {
+                        for (int dc = -3; dc <= 3; dc++) {
+                            byte tt = terrainCell(c + dc, r + dr);
+                            if (tt != OCEAN && tt != DEEP) { nearShore = true; break; }
+                        }
+                    }
+                    if (!nearShore) terrainCellSet(c, r, DEEP);
+                }
             }
         }
 

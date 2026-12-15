@@ -85,6 +85,16 @@ public class GameTest {
             for (int c = 0; c < World.COLS; c++) {
                 if (!World.isOceanTerrain(w.terrainCell(c, 0)) || !World.isOceanTerrain(w.terrainCell(c, World.ROWS - 1))) edgeOcean = false;
             }
+            // 不允许海上出现远离陆地的孤立浅海斑块
+            for (int r = 0; r < World.ROWS; r++) for (int c = 0; c < World.COLS; c++) {
+                if (w.terrainCell(c, r) != World.SHALLOW) continue;
+                boolean land1 = false;
+                for (int dr = -1; dr <= 1 && !land1; dr++) for (int dc = -1; dc <= 1; dc++) {
+                    byte tt = w.terrainCell(c + dc, r + dr);
+                    if (tt != World.SHALLOW && !World.isOceanTerrain(tt)) { land1 = true; break; }
+                }
+                if (!land1) edgeOcean = false;
+            }
             for (int r = 0; r < World.ROWS; r++) {
                 if (!World.isOceanTerrain(w.terrainCell(0, r)) || !World.isOceanTerrain(w.terrainCell(World.COLS - 1, r))) edgeOcean = false;
             }
