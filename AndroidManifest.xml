@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zqy.zombieempire"
-    android:versionCode="5"
-    android:versionName="0.2.3">
+    android:versionCode="6"
+    android:versionName="0.3.0">
 
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="30" />
 
@@ -19,7 +19,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:screenOrientation="portrait"
+            android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
             <intent-filter>

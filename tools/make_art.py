@@ -2313,6 +2313,57 @@ def make_ship():
     return g_img(g)
 
 
+def make_berry_bush():
+    g = grid_new(18, 16)
+    # 灌木丛
+    for (x0, y0, x1, y1) in [(3, 6, 14, 12), (5, 4, 12, 7), (2, 8, 5, 11), (13, 8, 15, 11)]:
+        g_fill(g, x0, y0, x1, y1, 'Z')
+    for (x, y) in [(5, 5), (8, 4), (11, 5), (4, 8), (7, 7), (10, 8), (13, 7), (6, 10), (11, 10)]:
+        g_px(g, x, y, '0')
+    # 红浆果
+    for (x, y) in [(6, 7), (9, 6), (12, 9), (5, 10), (8, 11), (10, 5), (13, 11)]:
+        g_px(g, x, y, 'l'); g_px(g, x + 1, y, '6'); g_px(g, x, y + 1, 'm')
+    # 枝干 / 根部
+    g_fill(g, 8, 13, 9, 15, '2')
+    g_fill(g, 6, 12, 11, 12, 'G')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_zombie_totem():
+    g = grid_new(16, 30)
+    # 骨头立柱
+    g_fill(g, 6, 6, 9, 26, 'P')
+    g_fill(g, 8, 7, 9, 26, 'Q')
+    # 骷髅头
+    g_fill(g, 4, 2, 11, 8, 'P')
+    g_fill(g, 5, 1, 10, 2, 'P')
+    g_fill(g, 6, 4, 6, 5, 'e'); g_fill(g, 9, 4, 9, 5, 'e')
+    g_px(g, 6, 4, 'l'); g_px(g, 9, 4, 'l')
+    g_fill(g, 7, 7, 8, 7, 'K'); g_px(g, 6, 7, 'P'); g_px(g, 9, 7, 'P')
+    # 横木与挂骨
+    g_fill(g, 2, 11, 13, 12, '2'); g_fill(g, 2, 12, 13, 12, '3')
+    g_fill(g, 1, 14, 2, 20, 'P'); g_fill(g, 13, 13, 14, 19, 'P')
+    g_px(g, 1, 20, 'Q'); g_px(g, 14, 19, 'Q')
+    # 破布
+    g_fill(g, 4, 15, 5, 21, 'l'); g_fill(g, 10, 16, 11, 22, 'm')
+    # 底座
+    g_fill(g, 3, 26, 12, 28, 'G'); g_fill(g, 2, 28, 13, 29, 'y')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_seed():
+    g = grid_new(8, 8)
+    g_fill(g, 2, 3, 5, 6, 'T')
+    g_fill(g, 3, 2, 4, 3, 'E')
+    g_px(g, 4, 4, 'r'); g_px(g, 2, 5, 'G'); g_px(g, 5, 6, 'G')
+    g_px(g, 1, 5, 'V'); g_px(g, 2, 4, 'V')
+    g_px(g, 6, 3, 'Z'); g_px(g, 7, 2, 'Z'); g_px(g, 7, 3, '0')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
 def make_hunter(frame):
     g = grid_new(14, 20)
     g_fill(g, 4, 1, 9, 6, 'n')
@@ -2507,6 +2558,9 @@ def main():
     put_img("hunter_0_a", make_hunter(0))
     put_img("hunter_0_b", make_hunter(1))
     put_img("food", make_food())
+    put_img("seed", make_seed())
+    put_img("berry_bush", make_berry_bush())
+    put_img("zombie_totem", make_zombie_totem())
     for nm, rw, rh, sd in [("ruin_ranch", 48, 18, 31), ("ruin_hunter_lodge", 42, 18, 32),
                            ("ruin_dock", 38, 16, 33)]:
         put_img(nm, make_ruin(rw, rh, sd))
