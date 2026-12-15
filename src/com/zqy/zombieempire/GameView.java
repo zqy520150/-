@@ -46,6 +46,8 @@ public class GameView extends View {
     private float camX = 0f, camY = 0f;
     private float scale = 1f;          // 绘制辅助 = ppu
     private static final float MIN_ZOOM = 0.30f, MAX_ZOOM = 2.4f;
+    /** 底图烘焙分辨率：每个地形瓦片 16 素材像素 → 32 位图像素（整数 2 倍），放大后像素方正清晰 */
+    private static final int BG_TILE_PX = 32;
     private float worldW = 1000f, worldH = 1000f;
 
     private Bitmap worldBg;
@@ -360,7 +362,8 @@ public class GameView extends View {
 
     private void buildWorldBg() {
         if (world == null) return;
-        worldBg = Bitmap.createBitmap(world.cols * (int) World.TILE, world.rows * (int) World.TILE, Bitmap.Config.ARGB_8888);
+        // 用 RGB_565 省内存：2 倍分辨率底图约 15MB（和旧版 1 倍 ARGB 相近）
+        worldBg = Bitmap.createBitmap(world.cols * BG_TILE_PX, world.rows * BG_TILE_PX, Bitmap.Config.RGB_565);
         worldBgCanvas = new Canvas(worldBg);
         for (int r = 0; r < world.rows; r++) {
             for (int c = 0; c < world.cols; c++) {
@@ -368,7 +371,7 @@ public class GameView extends View {
                 int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
                 Bitmap b = tileBitmap(t, v);
                 if (b == null) continue;
-                dstRect.set(c * World.TILE, r * World.TILE, (c + 1) * World.TILE, (r + 1) * World.TILE);
+                dstRect.set(c * BG_TILE_PX, r * BG_TILE_PX, (c + 1) * BG_TILE_PX, (r + 1) * BG_TILE_PX);
                 worldBgCanvas.drawBitmap(b, null, dstRect, pix);
             }
         }
@@ -386,7 +389,7 @@ public class GameView extends View {
         String name = ter == World.BRIDGE ? ("tile_bridge_" + ((c + r) & 1)) : ("tile_dirt_" + ((c + r) & 1));
         Bitmap b = sprites.get(name);
         if (b == null) return;
-        dstRect.set(c * World.TILE, r * World.TILE, (c + 1) * World.TILE, (r + 1) * World.TILE);
+        dstRect.set(c * BG_TILE_PX, r * BG_TILE_PX, (c + 1) * BG_TILE_PX, (r + 1) * BG_TILE_PX);
         worldBgCanvas.drawBitmap(b, null, dstRect, pix);
     }
 
@@ -452,8 +455,10 @@ public class GameView extends View {
         c.clipRect(0, mapTop, viewW, mapBottom);
         // 大世界地形背景
         c.save();
+        float bgPxPerWorld = (float) BG_TILE_PX / World.TILE;
+        float bgScale = ppu / bgPxPerWorld;
         c.translate(viewW * 0.5f - camX * ppu, mapTop + mapH * 0.5f - camY * ppu);
-        c.scale(ppu, ppu);
+        c.scale(bgScale, bgScale);
         c.drawBitmap(worldBg, 0f, 0f, pix);
         c.restore();
         drawWaterShimmer(c);
