@@ -1,0 +1,2013 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""生成《僵尸与帝国》的全部像素素材（PNG，1 素材像素 = 1 PNG 像素，放大由游戏负责）。
+
+所有生物、建筑、地形都是手写像素矩阵，不使用圆点/色块占位。
+运行：python3 tools/make_art.py
+输出：assets/sprites/*.png、res/mipmap-*/ic_launcher.png、tools/preview/*.png
+"""
+import os
+import random
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+OUT = os.path.join(ROOT, "assets", "sprites")
+PREV = os.path.join(HERE, "preview")
+os.makedirs(OUT, exist_ok=True)
+os.makedirs(PREV, exist_ok=True)
+
+# 调色板：字符 -> RGBA
+PAL = {
+    '.': None,
+    'o': (27, 20, 22, 255),      # 描边
+    '1': (44, 34, 38, 255),      # 次描边
+    # 僵尸
+    'a': (110, 160, 66, 255),    # 僵尸皮肤
+    'b': (158, 202, 98, 255),    # 僵尸高光
+    'c': (70, 112, 40, 255),     # 僵尸暗部
+    'd': (240, 228, 92, 255),    # 僵尸眼
+    'e': (48, 20, 18, 255),      # 嘴
+    'f': (74, 91, 120, 255),     # 破布衣
+    'g': (107, 127, 158, 255),   # 破布衣亮
+    'h': (52, 67, 92, 255),      # 破布衣暗
+    'i': (90, 70, 52, 255),      # 裤子
+    'j': (122, 98, 72, 255),     # 裤子亮
+    'k': (46, 33, 24, 255),      # 靴子
+    'l': (168, 50, 46, 255),     # 红布/血
+    'm': (122, 37, 32, 255),     # 暗红
+    # 人类
+    'n': (224, 176, 136, 255),   # 人类皮肤
+    'p': (196, 144, 106, 255),   # 皮肤暗部
+    'q': (74, 51, 36, 255),      # 头发
+    'r': (217, 178, 90, 255),    # 麦子/金
+    's': (168, 131, 47, 255),    # 暗金
+    't': (154, 167, 180, 255),   # 盔甲
+    'u': (199, 211, 221, 255),   # 盔甲亮
+    'v': (95, 106, 117, 255),    # 盔甲暗
+    'w': (51, 85, 122, 255),     # 士兵蓝
+    'x': (36, 64, 94, 255),      # 士兵蓝暗
+    'R': (74, 122, 168, 255),    # 村民蓝
+    'S': (47, 79, 110, 255),     # 村民蓝暗
+    # 石头/建筑
+    'y': (138, 143, 150, 255),   # 石
+    'z': (107, 112, 120, 255),   # 石暗
+    'A': (181, 188, 196, 255),   # 石亮
+    'B': (162, 60, 46, 255),     # 屋顶红
+    'C': (122, 42, 34, 255),     # 屋顶暗
+    'D': (217, 199, 163, 255),   # 灰泥墙
+    'E': (168, 118, 69, 255),    # 木头亮
+    'F': (122, 82, 48, 255),     # 木头
+    'G': (91, 58, 34, 255),      # 木头最暗
+    'H': (255, 210, 122, 255),   # 窗光
+    'I': (181, 138, 47, 255),    # 麦暗
+    'J': (107, 74, 46, 255),     # 土
+    'K': (63, 47, 34, 255),      # 土暗
+    'P': (201, 184, 153, 255),   # 骨头/灰
+    'Q': (138, 133, 120, 255),   # 骨头暗
+    'T': (122, 74, 58, 255),     # 皮革
+    'U': (58, 61, 66, 255),      # 铁
+    'V': (232, 226, 208, 255),   # 白布
+    'W': (244, 241, 230, 255),   # 亮白
+    'X': (242, 184, 74, 255),    # 火亮
+    'Y': (232, 116, 42, 255),    # 火暗
+    'Z': (107, 154, 58, 255),    # 树叶中
+    '0': (74, 122, 46, 255),     # 树叶暗
+    '1': (143, 194, 74, 255),    # 树叶亮
+    '2': (58, 42, 30, 255),      # 树干暗
+    '3': (90, 64, 48, 255),      # 树干
+    '4': (217, 194, 122, 255),   # 枯草
+    '5': (122, 138, 74, 255),    # 草花
+    '6': (182, 60, 80, 255),     # 花红
+    '7': (232, 208, 94, 255),    # 花黄
+    '8': (88, 140, 72, 255),     # 草皮亮
+    '9': (63, 116, 48, 255),     # 草皮暗
+    # 酸液
+    'L': (201, 232, 90, 255),
+    'M': (159, 207, 58, 255),
+    'N': (95, 143, 42, 255),
+    'O': (192, 57, 43, 255),
+    '#': (24, 36, 44, 255),
+    '@': (34, 52, 62, 255),
+    '$': (226, 170, 60, 255),
+}
+
+
+def grid_new(w, h):
+    return [['.'] * w for _ in range(h)]
+
+
+def g_fill(g, x0, y0, x1, y1, ch):
+    h = len(g); w = len(g[0])
+    for y in range(max(0, y0), min(h - 1, y1) + 1):
+        for x in range(max(0, x0), min(w - 1, x1) + 1):
+            g[y][x] = ch
+
+
+def g_px(g, x, y, ch):
+    if 0 <= y < len(g) and 0 <= x < len(g[0]):
+        g[y][x] = ch
+
+
+def g_line(g, x0, y0, x1, y1, ch):
+    dx = abs(x1 - x0); dy = abs(y1 - y0)
+    sx = 1 if x0 < x1 else -1
+    sy = 1 if y0 < y1 else -1
+    err = dx - dy
+    while True:
+        g_px(g, x0, y0, ch)
+        if x0 == x1 and y0 == y1:
+            break
+        e2 = 2 * err
+        if e2 > -dy:
+            err -= dy; x0 += sx
+        if e2 < dx:
+            err += dx; y0 += sy
+
+
+def g_outline(g, ch='o'):
+    h = len(g); w = len(g[0])
+    add = []
+    for y in range(h):
+        for x in range(w):
+            if g[y][x] != '.':
+                continue
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h and g[ny][nx] != '.':
+                    add.append((x, y)); break
+    for x, y in add:
+        g[y][x] = ch
+
+
+def g_rows(g):
+    return [''.join(r) for r in g]
+
+
+def g_img(g):
+    return sprite(g_rows(g))
+
+
+def stone_rows(g, x0, y0, x1, y1, rng, mortar_every=4, brick_w=6):
+    """在矩形里画带错缝的像素砖墙。"""
+    for y in range(y0, y1 + 1):
+        row = (y - y0)
+        for x in range(x0, x1 + 1):
+            if row % mortar_every == 0 or ((x - x0 + (row // mortar_every) * (brick_w // 2)) % brick_w == 0):
+                g[y][x] = 'z'
+            else:
+                g[y][x] = 'y'
+            r = rng.random()
+            if r < 0.10:
+                g[y][x] = 'A'
+            elif r < 0.20:
+                g[y][x] = 'z'
+
+
+def make_townhall2():
+    import random as _r
+    rng = _r.Random(11)
+    g = grid_new(48, 48)
+    # 屋顶（红色大坡顶）
+    for y in range(2, 17):
+        half = int(3 + (y - 2) * 18 / 14.0)
+        x0 = 24 - half; x1 = 23 + half
+        for x in range(x0, x1 + 1):
+            g[y][x] = 'B'
+            if y == 2 or (x - x0) % 7 == 3:
+                g[y][x] = 'C'
+            elif (x + y * 3) % 11 == 0:
+                g[y][x] = 'C'
+    # 屋脊金饰
+    g_fill(g, 22, 1, 25, 1, 'r')
+    g_fill(g, 24, 0, 24, 0, '$')
+    for y in range(2, 17):
+        half = int(3 + (y - 2) * 18 / 14.0)
+        g_px(g, 24 - half, y, 'C'); g_px(g, 23 + half, y, 'C')
+        if y >= 15:
+            g_px(g, 24 - half - 1, y, 'C'); g_px(g, 24 + half, y, 'C')
+    # 屋檐下的木梁
+    g_fill(g, 3, 17, 44, 17, 'G')
+    g_fill(g, 3, 18, 44, 18, 'F')
+    # 石墙
+    stone_rows(g, 3, 19, 44, 46, rng, 5, 7)
+    # 墙角石
+    for y in range(19, 47):
+        if ((y - 19) // 2) % 2 == 0:
+            g_px(g, 3, y, 'A'); g_px(g, 44, y, 'A')
+        else:
+            g_px(g, 3, y, 'z'); g_px(g, 44, y, 'z')
+    # 两侧窄窗（竖长条，避免像脸）
+    for wx in (8, 35):
+        g_fill(g, wx, 25, wx + 4, 32, 'o')
+        g_fill(g, wx + 1, 26, wx + 3, 31, 'H')
+        g_fill(g, wx + 2, 26, wx + 2, 31, 'G')
+        g_fill(g, wx + 1, 28, wx + 3, 28, 'o')
+        g_fill(g, wx, 32, wx + 4, 33, 'A')
+    # 中央大门（拱形木门）
+    for y in range(34, 47):
+        x0 = 20 if y >= 36 else (21 if y == 35 else 22)
+        x1 = 27 if y >= 36 else (26 if y == 35 else 25)
+        g_fill(g, x0, y, x1, y, 'G')
+    for x in range(23, 27):
+        for y in range(34, 47):
+            if g[y][x] == 'G' and ((x - 20) % 2 == 0):
+                g[y][x] = 'F'
+    g_px(g, 25, 41, '$'); g_px(g, 25, 42, 'r')
+    # 门框 / 台阶
+    for y in range(33, 47):
+        g_px(g, 19, y, 'o'); g_px(g, 28, y, 'o')
+    g_fill(g, 18, 47, 29, 47, 'z')
+    g_fill(g, 19, 46, 28, 46, 'A')
+    # 门上方帝国旗帜
+    g_fill(g, 21, 21, 26, 27, 'B')
+    for y in range(21, 28):
+        g_px(g, 21, y, 'C'); g_px(g, 26, y, 'C')
+    g_fill(g, 23, 23, 24, 24, '$')
+    g_px(g, 23, 26, '.'); g_px(g, 24, 26, '.')
+    # 外轮廓
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_tower2():
+    import random as _r
+    rng = _r.Random(23)
+    g = grid_new(28, 44)
+    # 尖屋顶
+    for y in range(1, 10):
+        half = int(1 + (y - 1) * 10 / 8.0)
+        x0 = 14 - half; x1 = 13 + half
+        for x in range(x0, x1 + 1):
+            g[y][x] = 'B'
+            if (x - x0) % 5 == 2 or y == 1:
+                g[y][x] = 'C'
+        g_px(g, x0, y, 'C'); g_px(g, x1, y, 'C')
+    g_fill(g, 13, 0, 14, 0, 'r')
+    # 木制瞭望台
+    g_fill(g, 2, 10, 25, 13, 'E')
+    for x in range(2, 26):
+        if (x - 2) % 3 == 1:
+            for y in range(10, 14):
+                g[y][x] = 'F'
+        if (x - 2) % 3 == 2 and x % 2 == 0:
+            for y in range(10, 14):
+                g[y][x] = 'G'
+    g_fill(g, 2, 13, 25, 13, 'G')
+    # 木台上垛口
+    for x in range(3, 25, 3):
+        g_fill(g, x, 9, x + 1, 9, 'E')
+    # 石塔身
+    stone_rows(g, 5, 14, 22, 41, rng, 4, 5)
+    for y in range(14, 42):
+        g_px(g, 22, y, 'z'); g_px(g, 23, y, 'z')
+        if ((y - 14) // 2) % 2 == 0:
+            g_px(g, 5, y, 'A')
+    # 箭孔
+    g_fill(g, 12, 17, 15, 22, 'o')
+    g_fill(g, 13, 18, 14, 21, 'e')
+    g_px(g, 13, 19, 'H'); g_px(g, 14, 20, 'H')
+    # 下方小窗
+    g_fill(g, 11, 30, 16, 35, 'o')
+    g_fill(g, 12, 31, 15, 34, 'H')
+    g_fill(g, 13, 31, 13, 34, 'G'); g_fill(g, 14, 31, 14, 34, 'G')
+    g_fill(g, 11, 35, 16, 36, 'A')
+    # 小旗
+    g_fill(g, 19, 24, 21, 29, 'B')
+    g_fill(g, 20, 24, 20, 29, 'C')
+    g_fill(g, 19, 30, 21, 30, 'o')
+    # 塔基
+    g_fill(g, 3, 40, 24, 42, 'y')
+    for x in range(3, 25):
+        if (x - 3) % 4 == 0:
+            g_fill(g, x, 40, x, 42, 'z')
+    g_fill(g, 3, 42, 24, 42, 'z')
+    g_fill(g, 4, 43, 23, 43, 'o')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_farm2():
+    import random as _r
+    rng = _r.Random(37)
+    g = grid_new(46, 32)
+    # 左上谷仓
+    for y in range(2, 8):
+        half = int(1 + (y - 2) * 7 / 5.0)
+        x0 = 9 - half; x1 = 8 + half
+        for x in range(x0, x1 + 1):
+            g[y][x] = 'B' if (x - x0) % 4 != 2 else 'C'
+        g_px(g, x0, y, 'C'); g_px(g, x1, y, 'C')
+    g_fill(g, 1, 8, 17, 16, 'E')
+    for x in range(1, 18):
+        if (x - 1) % 3 == 0:
+            for y in range(8, 17):
+                g[y][x] = 'F'
+    g_fill(g, 1, 16, 17, 16, 'G')
+    g_fill(g, 1, 8, 17, 8, 'G')
+    # 谷仓门
+    g_fill(g, 7, 10, 11, 16, 'G')
+    g_fill(g, 8, 11, 10, 16, 'F')
+    g_px(g, 9, 10, 'o'); g_px(g, 9, 13, 'K')
+    g_fill(g, 6, 9, 12, 9, 'o')
+    # 阁楼小窗
+    g_fill(g, 8, 5, 10, 6, 'H')
+    # 稻草人
+    g_fill(g, 35, 3, 38, 4, 'r')  # 草帽
+    g_fill(g, 36, 5, 37, 6, 'n')  # 头
+    g_px(g, 36, 5, 'K')
+    g_fill(g, 34, 7, 39, 10, 'R')
+    g_fill(g, 33, 7, 33, 8, 'R'); g_fill(g, 40, 7, 40, 8, 'R')
+    for x in range(34, 40):
+        if x % 2 == 0:
+            g[11][x] = 'r'
+    g_fill(g, 36, 11, 36, 15, 'F')
+    g_fill(g, 34, 15, 38, 15, 'r')
+    g_fill(g, 36, 16, 36, 17, 'G')
+    # 麦田
+    g_fill(g, 1, 18, 44, 29, 'K')
+    for y in range(18, 30):
+        for x in range(1, 45):
+            r = rng.random()
+            if y % 4 == 0:
+                g[y][x] = 'K'
+            elif y % 4 == 1:
+                g[y][x] = 'J' if r < 0.5 else 'K'
+            else:
+                if r < 0.68:
+                    g[y][x] = 'r'
+                elif r < 0.86:
+                    g[y][x] = 'I'
+                elif r < 0.94:
+                    g[y][x] = 's'
+                else:
+                    g[y][x] = '4'
+    # 田垄的竖向麦束阴影
+    for x in range(3, 44, 5):
+        for y in range(18, 30):
+            if g[y][x] in ('r', 'I', '4'):
+                g[y][x] = 's' if g[y][x] == 'r' else 'I'
+    # 田边木栅栏
+    for x in range(1, 45):
+        g[29][x] = 'F' if x % 6 not in (0, 1) else 'G'
+    for x in range(3, 45, 6):
+        for y in range(26, 31):
+            g[y][x] = 'E' if y > 27 else 'F'
+        g_px(g, x, 26, 'r')
+    g_fill(g, 1, 30, 44, 30, 'o')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_graveyard2():
+    import random as _r
+    rng = _r.Random(51)
+    g = grid_new(46, 36)
+    # 枯树（左上）
+    g_fill(g, 7, 8, 9, 22, '2')
+    for y in range(8, 23):
+        g_px(g, 8, y, '3')
+    # 树枝
+    for (x0, y0, x1, y1) in [(8, 12, 2, 6), (8, 10, 14, 3), (8, 14, 3, 10), (8, 8, 12, 0), (8, 9, 17, 8), (4, 8, 1, 3), (12, 5, 15, 0)]:
+        g_line(g, x0, y0, x1, y1, '2')
+        g_line(g, x0 + 1, y0, x1 + 1, y1, '3')
+    for (x, y) in [(1, 3), (15, 0), (18, 8), (2, 6), (12, 0)]:
+        g_px(g, x, y, '2'); g_px(g, x, y + 1, '2')
+    # 墓碑 1
+    g_fill(g, 15, 12, 22, 24, 'y')
+    g_fill(g, 16, 11, 21, 11, 'y')
+    g_fill(g, 17, 10, 20, 10, 'y')
+    g_fill(g, 16, 12, 16, 24, 'A')
+    g_fill(g, 21, 13, 21, 24, 'z')
+    g_fill(g, 18, 13, 19, 17, 'Q'); g_fill(g, 18, 15, 19, 16, 'P')
+    g_line(g, 18, 19, 18, 22, 'Q'); g_line(g, 19, 20, 19, 22, 'Q')
+    # 墓碑 2（中间最高）
+    g_fill(g, 25, 8, 32, 23, 'y')
+    g_fill(g, 26, 7, 31, 7, 'y')
+    g_fill(g, 27, 6, 30, 6, 'y')
+    g_fill(g, 26, 8, 26, 23, 'A')
+    g_fill(g, 31, 9, 31, 23, 'z')
+    g_fill(g, 28, 9, 29, 13, 'P'); g_fill(g, 28, 11, 29, 12, 'W')
+    g_line(g, 28, 15, 28, 18, 'Q'); g_line(g, 29, 15, 29, 17, 'Q')
+    # 墓碑 3（右侧略歪）
+    g_fill(g, 35, 13, 42, 23, 'y')
+    g_fill(g, 36, 12, 41, 12, 'y')
+    g_fill(g, 37, 11, 40, 11, 'y')
+    g_fill(g, 36, 13, 36, 23, 'A')
+    g_fill(g, 41, 14, 41, 23, 'z')
+    g_fill(g, 38, 14, 39, 16, 'P'); g_line(g, 38, 18, 38, 21, 'Q'); g_line(g, 39, 18, 39, 20, 'Q')
+    # 坟地泥土
+    for y in range(22, 33):
+        t = (y - 22) / 10.0
+        half = int(6 + t * 16)
+        for x in range(23 - half, 24 + half):
+            if 0 <= x < 46 and g[y][x] == '.':
+                g[y][x] = 'K' if rng.random() < 0.72 else 'J'
+    for y in range(24, 33):
+        for x in range(46):
+            if g[y][x] == 'K' and rng.random() < 0.16:
+                g[y][x] = 'J'
+            elif g[y][x] == 'K' and rng.random() < 0.06:
+                g[y][x] = 'Q'
+    # 中央幽绿裂口
+    for i, (x, h0) in enumerate([(17, 25), (19, 23), (21, 26), (23, 22), (25, 24), (27, 26), (29, 23)]):
+        for y in range(h0, 31):
+            if g[y][x] in ('K', 'J', '.'):
+                g[y][x] = 'N' if y == h0 else ('L' if (x + y) % 3 == 0 else 'M')
+    for (x, y) in [(18, 21), (22, 20), (26, 21), (20, 19), (25, 18)]:
+        g_px(g, x, y, 'L')
+    # 骨头
+    for (x, y) in [(12, 29), (33, 30), (30, 28)]:
+        g_px(g, x, y, 'P'); g_px(g, x + 1, y, 'P'); g_px(g, x, y + 1, 'Q')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_ruin(w, h, seed):
+    import random as _r
+    rng = _r.Random(seed)
+    g = grid_new(w, h)
+    base = h - 2
+    # 断墙残垣
+    side = rng.choice((0, 1))
+    wall_w = max(6, int(w * rng.uniform(0.30, 0.42)))
+    wx0 = 2 if side == 0 else w - 2 - wall_w
+    wh = max(5, int(h * rng.uniform(0.5, 0.8)))
+    tops = [base - wh + rng.randint(-2, 2) for _ in range(wall_w)]
+    for i in range(wall_w):
+        top = max(0, tops[i])
+        for y in range(top, base + 1):
+            ch = 'y'
+            if y % 3 == 0 or (i + y // 3) % 5 == 0:
+                ch = 'z'
+            if i == 0 or y == top:
+                ch = 'A' if (i + y) % 2 == 0 else 'y'
+            g[y][wx0 + i] = ch
+    # 断墙上残留的屋顶红瓦
+    for _ in range(rng.randint(2, 5)):
+        x = wx0 + rng.randrange(wall_w)
+        y = max(0, tops[x - wx0])
+        g_px(g, x, y - 1, 'B')
+        if rng.random() < 0.5:
+            g_px(g, x + 1, y - 1, 'C')
+    # 碎砖堆
+    for _ in range(max(5, w // 4)):
+        bw = rng.randint(2, 4); bh = rng.randint(2, 3)
+        bx = rng.randrange(1, max(2, w - bw - 1))
+        by = base - rng.randint(0, 2)
+        for y in range(by, min(h - 1, by + bh) + 1):
+            for x in range(bx, min(w - 1, bx + bw) + 1):
+                if g[y][x] == '.':
+                    g[y][x] = 'A' if y == by else ('y' if rng.random() < 0.7 else 'z')
+    # 焦木梁
+    for _ in range(rng.randint(1, 3)):
+        x0 = rng.randrange(2, w - 8); y0 = base - rng.randint(1, 3)
+        x1 = min(w - 2, x0 + rng.randint(4, 9)); y1 = max(0, y0 - rng.randint(0, 3))
+        g_line(g, x0, y0, x1, y1, 'G')
+        g_line(g, x0, y0 + 1, x1, y1 + 1, 'F')
+    # 地面轮廓
+    for x in range(1, w - 1):
+        if g[base + 1][x] == '.':
+            g[base + 1][x] = 'o' if rng.random() < 0.6 else '.'
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_lumber_camp():
+    g = grid_new(30, 24)
+    # 后面的小棚屋：红瓦顶 + 木柱
+    for y in range(2, 8):
+        half = int(2 + (y - 2) * 7 / 5.0)
+        x0 = 21 - half; x1 = 20 + half
+        for x in range(x0, x1 + 1):
+            g[y][x] = 'B' if (x - x0) % 4 != 2 else 'C'
+        g_px(g, x0, y, 'C'); g_px(g, x1, y, 'C')
+    g_fill(g, 12, 8, 29, 9, 'G')
+    for x in (13, 18, 24, 28):
+        g_fill(g, x, 9, x, 18, 'F' if x % 2 else 'E')
+    # 棚下木板
+    for y in range(12, 18):
+        g_fill(g, 14, y, 27, y, 'E' if y % 2 == 0 else 'F')
+        if y % 3 == 0:
+            g_fill(g, 14, y, 27, y, 'G')
+    # 左边堆叠的原木（露出年轮）
+    logs = [(4, 18, 5), (10, 18, 5), (7, 14, 5), (13, 14, 5), (10, 10, 5)]
+    for (cx, cy, rr) in logs:
+        for y in range(cy - 3, cy + 4):
+            for x in range(cx - 4, cx + 5):
+                if (x - cx) ** 2 + ((y - cy) * 1.25) ** 2 <= rr * rr:
+                    g[y][x] = 'G' if (x - cx) ** 2 + (y - cy) ** 2 > (rr - 1.2) ** 2 else 'E'
+                if abs(x - cx) + abs(y - cy) == 1:
+                    g[y][x] = 'F'
+        # 年轮
+        g_px(g, cx, cy, 's'); g_px(g, cx - 1, cy, 'F'); g_px(g, cx + 1, cy, 'F')
+        g_px(g, cx, cy - 1, 'F'); g_px(g, cx, cy + 1, 'F')
+    # 插在地上的斧头
+    g_line(g, 22, 12, 25, 4, 'F')
+    g_line(g, 23, 12, 26, 4, 'E')
+    g_fill(g, 24, 3, 27, 5, 't'); g_fill(g, 25, 3, 27, 3, 'A')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_quarry():
+    g = grid_new(32, 26)
+    # 阶梯状采石坑
+    stone_rows(g, 2, 12, 30, 22, __import__('random').Random(61), 4, 6)
+    for step in range(3):
+        x0 = 4 + step * 4; x1 = 28 - step * 4
+        y0 = 12 + step * 3
+        g_fill(g, x0, y0, x1, y0, 'A')
+        for x in range(x0, x1 + 1):
+            if (x - x0) % 7 == 3:
+                g_fill(g, x, y0, x, y0 + 1, 'z')
+    # 坑底
+    g_fill(g, 10, 20, 22, 22, 'z')
+    g_fill(g, 12, 21, 20, 21, 'y')
+    # 木制吊架
+    g_fill(g, 24, 4, 25, 17, 'F')
+    g_line(g, 24, 5, 20, 5, 'G'); g_line(g, 24, 5, 28, 7, 'E')
+    g_fill(g, 20, 6, 20, 11, 'o')
+    # 吊起的石块
+    g_fill(g, 18, 11, 22, 15, 'A')
+    g_fill(g, 19, 12, 21, 14, 'y')
+    g_fill(g, 22, 13, 22, 15, 'z')
+    # 轨道 + 矿车
+    for x in range(2, 30):
+        if x % 4 < 2:
+            g[23][x] = 'U'
+    g_fill(g, 3, 19, 10, 22, 'z')
+    g_fill(g, 4, 20, 9, 22, 'A')
+    g_fill(g, 5, 20, 8, 20, 'r')
+    g_fill(g, 4, 18, 9, 18, 'o')
+    g_fill(g, 3, 22, 3, 23, 'U'); g_fill(g, 10, 22, 10, 23, 'U')
+    # 散落石块
+    for (x, y) in [(14, 23), (16, 22), (27, 22)]:
+        g_fill(g, x, y, x + 2, y + 1, 'y')
+        g_px(g, x, y, 'A')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_barricade():
+    g = grid_new(22, 16)
+    # 交叉木桩拒马
+    for (x0, y0, x1, y1) in [(2, 14, 18, 3), (19, 14, 4, 3)]:
+        g_line(g, x0, y0, x1, y1, 'F')
+        g_line(g, x0 + 1, y0, x1 + 1, y1, 'E')
+        g_line(g, x0, y0 - 1, x1, y1 - 1, 'G')
+        # 削尖的木头端点
+        g_px(g, x1, y1, 'A'); g_px(g, x1 + 1, y1, 'A'); g_px(g, x1, y1 - 1, 'A')
+    # 横木
+    g_line(g, 1, 10, 20, 7, 'F')
+    g_line(g, 1, 9, 20, 6, 'G')
+    g_line(g, 1, 11, 20, 8, 'E')
+    # 中间的支撑架
+    g_fill(g, 9, 6, 12, 13, 'G')
+    g_fill(g, 10, 7, 11, 12, 'F')
+    # 铁箍/绳索
+    for x in (6, 15):
+        g_fill(g, x, 8, x, 10, 'Q')
+    # 底脚
+    g_line(g, 1, 15, 8, 13, 'F'); g_line(g, 14, 13, 20, 15, 'F')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_brazier():
+    g = grid_new(20, 24)
+    # 火焰（静态像素材质，游戏里再叠加闪动）
+    for y in range(2, 10):
+        half = max(1, (y - 1) // 2)
+        for x in range(10 - half, 10 + half + 1):
+            g[y][x] = 'X' if (x + y) % 3 else 'r'
+        g_px(g, 10, y, 'W' if y < 7 and (y % 2 == 0) else 'Y')
+    for y in range(5, 10):
+        half = max(2, (y - 4) // 2 + 2)
+        for x in range(10 - half, 10 + half + 1):
+            if g[y][x] == '.' or y >= 7:
+                g[y][x] = 'Y' if (x + y) % 2 == 0 else 'X'
+    # 灰烬
+    g_fill(g, 6, 9, 13, 10, 'K'); g_fill(g, 7, 9, 12, 9, 'e')
+    for (x, y) in [(8, 9), (11, 9), (10, 8)]:
+        g_px(g, x, y, 'X')
+    # 铁火盆
+    g_fill(g, 4, 11, 15, 14, 'U')
+    g_fill(g, 5, 11, 14, 11, 'A')
+    g_fill(g, 5, 14, 14, 14, 'z')
+    for x in range(5, 15, 3):
+        g_px(g, x, 12, 'v' if x % 2 else 'u')
+    g_fill(g, 6, 15, 13, 15, 'G')
+    # 石座
+    g_fill(g, 7, 16, 12, 22, 'y')
+    for y in range(16, 23):
+        g_px(g, 7, y, 'z'); g_px(g, 12, y, 'z')
+        if y % 3 == 0:
+            g_fill(g, 7, y, 12, y, 'z')
+    g_fill(g, 5, 22, 14, 23, 'y'); g_fill(g, 5, 23, 14, 23, 'z')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_hammer():
+    g = grid_new(16, 16)
+    # 木柄
+    g_line(g, 3, 13, 11, 5, 'F')
+    g_line(g, 4, 13, 12, 5, 'E')
+    g_line(g, 2, 13, 10, 5, 'G')
+    # 铁锤头
+    g_fill(g, 8, 2, 14, 6, 't')
+    g_fill(g, 9, 2, 13, 2, 'u')
+    g_fill(g, 13, 3, 14, 6, 'v')
+    g_fill(g, 8, 6, 14, 6, 'v')
+    g_fill(g, 10, 3, 12, 4, 'A')
+    g_fill(g, 11, 3, 12, 4, 'u')
+    g_px(g, 13, 2, 'o')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_wood():
+    g = grid_new(14, 12)
+    # 一捆木板
+    g_fill(g, 2, 3, 11, 9, 'E')
+    for y in range(3, 10, 2):
+        g_fill(g, 2, y, 11, y, 'F')
+    g_fill(g, 2, 3, 11, 3, 'G')
+    # 端面年轮
+    for (cx, cy) in [(4, 4), (9, 6), (5, 8)]:
+        g_px(g, cx, cy, 'G'); g_px(g, cx + 1, cy, 's'); g_px(g, cx, cy + 1, 'F')
+    # 绑绳
+    g_fill(g, 6, 2, 7, 10, 'T'); g_fill(g, 6, 5, 7, 5, 'Q')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_icon():
+    g = grid_new(32, 32)
+    # 夜色底
+    g_fill(g, 0, 0, 31, 31, '#')
+    # 星点 & 月亮
+    for (x, y) in [(20, 3), (26, 2), (29, 7), (17, 5), (23, 8), (4, 3)]:
+        g_px(g, x, y, 'P')
+    for (x, y) in [(25, 4), (26, 4), (27, 4), (25, 5), (26, 5), (27, 5), (25, 6), (26, 6)]:
+        g_px(g, x, y, 'W')
+    # 右侧帝国石塔
+    stone_rows(g, 20, 14, 29, 28, __import__('random').Random(5), 4, 5)
+    for x in range(20, 30):
+        g[13][x] = 'A' if x % 2 == 0 else 'y'
+        if x % 2 == 0:
+            g[12][x] = 'A'
+        if x % 3 == 0:
+            g[13][x] = 'y'
+    g_fill(g, 21, 16, 23, 20, 'o'); g_fill(g, 22, 17, 22, 19, 'H')
+    g_fill(g, 24, 12, 25, 12, 'o'); g_fill(g, 23, 11, 26, 11, 'B'); g_fill(g, 24, 10, 25, 10, 'C')
+    # 僵尸大头
+    # 头轮廓
+    for y in range(7, 22):
+        half = 8 if 9 <= y <= 18 else (7 if y in (8, 19) else 5)
+        for x in range(12 - half, 12 + half + 1):
+            g[y][x] = 'a'
+    # 头顶破口/头发
+    for x in range(9, 15):
+        g[7][x] = '2' if x % 2 == 0 else 'c'
+    g_fill(g, 10, 6, 12, 6, 'c')
+    # 高光/阴影
+    for (x, y) in [(6, 10), (7, 9), (8, 9), (6, 11), (7, 10), (8, 10), (9, 9), (10, 8), (11, 8)]:
+        g_px(g, x, y, 'b')
+    for y in range(15, 22):
+        for x in range(4, 21):
+            if 5 <= x <= 19 and g[y][x] == 'a' and (x > 15 or y > 19):
+                g[y][x] = 'c'
+    # 眼睛（左大右小，有神）
+    g_fill(g, 7, 12, 10, 14, 'o'); g_fill(g, 8, 13, 9, 14, 'd')
+    g_fill(g, 14, 12, 16, 14, 'o'); g_fill(g, 15, 13, 15, 14, 'd')
+    g_px(g, 8, 13, 'W')
+    # 嘴 + 牙
+    g_fill(g, 8, 17, 16, 20, 'e')
+    g_fill(g, 8, 17, 16, 17, 'c')
+    for x in (9, 11, 13, 15):
+        g_px(g, x, 17, 'W')
+    for x in (10, 14):
+        g_px(g, x, 19, 'W')
+    g_fill(g, 9, 19, 12, 19, 'l')
+    # 耳朵
+    g_fill(g, 3, 13, 4, 15, 'a'); g_px(g, 3, 14, 'c')
+    g_fill(g, 20, 13, 20, 15, 'a')
+    # 破衣服肩膀
+    g_fill(g, 3, 22, 21, 28, 'f')
+    for x in range(3, 22):
+        if x % 5 == 1:
+            for y in range(22, 29):
+                g[y][x] = 'h'
+        if x % 5 == 3 and 23 <= x <= 19:
+            for y in range(22, 26):
+                g[y][x] = 'g'
+    g_fill(g, 4, 22, 20, 22, 'g')
+    for (x, y) in [(5, 28), (8, 28), (12, 28), (16, 28), (19, 28)]:
+        g_px(g, x, y, 'h')
+    g_fill(g, 9, 24, 12, 27, 'l')  # 衣上血渍
+    g_px(g, 10, 25, 'm'); g_px(g, 11, 26, 'm')
+    # 描边（主动画一次）
+    g_outline(g, 'o')
+    # 外框（覆盖边缘 2px）
+    for x in range(32):
+        for y in (0, 1, 30, 31):
+            g[y][x] = 'B' if y in (0, 31) else 'C'
+        for y in (0, 1, 30, 31):
+            g[y][x] = 'C' if (y in (0, 1)) else 'B' if y == 30 else 'C'
+    for y in range(32):
+        for x in (0, 1, 30, 31):
+            g[y][x] = 'B'
+        g[y][0] = 'C'; g[y][31] = 'C'
+    # 边框铆钉
+    for (x, y) in [(0, 0), (1, 0), (0, 1), (31, 0), (30, 0), (31, 1), (0, 31), (0, 30), (31, 31), (31, 30), (30, 31)]:
+        g_px(g, x, y, '$')
+    return g_img(g)
+
+
+
+def sprite(rows, pal=None):
+    """把字符矩阵转成 RGBA 图片；短行自动在右侧补透明。"""
+    p = PAL if pal is None else pal
+    w = max(len(r) for r in rows)
+    img = Image.new("RGBA", (w, len(rows)), (0, 0, 0, 0))
+    for y, r in enumerate(rows):
+        for x, ch in enumerate(r):
+            if ch == '.' or ch == ' ':
+                continue
+            col = p.get(ch)
+            if col is None:
+                raise KeyError("unknown color %r in row %d: %r" % (ch, y, r))
+            img.putpixel((x, y), col)
+    return img
+
+
+def save(name, img):
+    img.save(os.path.join(OUT, name + ".png"))
+    return img
+
+
+# =====================================================================
+# 生物
+# =====================================================================
+
+# 行尸：16x18，两帧（迈步）
+walker_a = [
+    ".....oooooo.....",
+    "....obbbbbbo....",
+    "...obbbbbbbbo...",
+    "...obbbbbbbbo...",
+    "...obcdcbcdco...",
+    "...obbceecbbo...",
+    "....obbccbbo....",
+    "....oaaaaao.....",
+    "...oaffffaao....",
+    "..oaffffaffo....",
+    ".oabfffaaffo....",
+    ".oaofffaaffo....",
+    "..offffaffo.....",
+    "..ooffffoo......",
+    "...oijijo.......",
+    "...oijoijo......",
+    "..okiookio......",
+    "..oo...oo.......",
+]
+walker_b = [
+    ".....oooooo.....",
+    "....obbbbbbo....",
+    "...obbbbbbbbo...",
+    "...obbbbbbbbo...",
+    "...obcdcbcdco...",
+    "...obbceecbbo...",
+    "....obbccbbo....",
+    "....oaaaaao.....",
+    "...oaffffaao....",
+    "..oaffffaffo....",
+    ".oabfffaaffo....",
+    ".oaofffaaffo....",
+    "..offffaffo.....",
+    "...offffoo......",
+    "...oijjio.......",
+    "..oijoiio.......",
+    "..okiooki.......",
+    "...oo.ooo.......",
+]
+
+# 疾行者：更瘦、破红布、向前扑
+runner_a = [
+    ".....oooooo.....",
+    "....obbbbbbo....",
+    "...obbbbbbbbo...",
+    "...obbbbbbbbo...",
+    "...obcdcbcdco...",
+    "...obbceecbbo...",
+    "....obbccbbo....",
+    "....occbbo......",
+    "...omaaaao......",
+    "..omllffaao.....",
+    ".oamllfaaffo....",
+    ".oaomllfaao.....",
+    "..omllffao......",
+    "...omlloo.......",
+    "...oijio........",
+    "..oij.ijo.......",
+    "..oki..oki......",
+    "..oo....oo......",
+]
+runner_b = [
+    ".....oooooo.....",
+    "....obbbbbbo....",
+    "...obbbbbbbbo...",
+    "...obbbbbbbbo...",
+    "...obcdcbcdco...",
+    "...obbceecbbo...",
+    "....obbccbbo....",
+    "....occbbo......",
+    "...omaaaao......",
+    "..omllffaao.....",
+    ".oamllfaaffo....",
+    ".oaomllfaao.....",
+    "..omllffao......",
+    "...omlloo.......",
+    "....oijio.......",
+    "...oij.oio......",
+    "...oki..ki......",
+    "...oo...oo......",
+]
+
+# 巨尸：24x26，大块头
+brute = [
+    "........oooooooo........",
+    ".......obbbbbbbbo.......",
+    "......obbbbbbbbbbo......",
+    "......obbbbbbbbbbo......",
+    "......obcddcbcddco......",
+    "......obdddcbdddco......",
+    "......obbceeeeecbbo.....",
+    ".......obbccccbbo.......",
+    "....ooooaccccccaooo.....",
+    "...oaaaffffffffaaoaao...",
+    "..oaabffffffffbfaaoaao..",
+    "..oabfffffffffffaaoaaao.",
+    "..oabffffhfffffffaoaaao.",
+    "..oaaffffhffffffffaaaaao",
+    "..oaaffffffffffffffaao..",
+    "..oaaffffffffffffffao...",
+    "...oaffffffffffffffo....",
+    "....offfffffffffffao....",
+    "....ooffffffffffffo.....",
+    ".....oiiiiijjjjio.......",
+    ".....oijjiiijjio........",
+    ".....oiiio.oiio.........",
+    "....okiio...oiio........",
+    "....okiio...oiiko.......",
+    "....okio.....oiko.......",
+    "....oo.......oo.........",
+]
+
+# 喷吐者：背上是发亮的酸囊
+spitter = [
+    ".....oooooo.....",
+    "....obbbbbbo....",
+    "...obbbbbbbbo...",
+    "...obbbbbbbbo...",
+    "...obcdcbcdco...",
+    "...obbceecbbo...",
+    "....obbccbbo....",
+    "...ooaLMaaoo....",
+    "..oaaLMLLaao....",
+    ".oaafLMLLffao...",
+    ".oaaffLLffffo...",
+    ".oaaffffffafo...",
+    "..oafffffaffo...",
+    "..ooffffaoo.....",
+    "...oijjio.......",
+    "...oijoijo......",
+    "..okiookio......",
+    "..oo...oo.......",
+]
+
+# 村民：14x18，两帧
+villager_a = [
+    "....oooooo....",
+    "...oqqqqqqo...",
+    "..oqnnnnnno...",
+    "..onnnnnnno...",
+    "..onennnneo...",
+    "..onnnnnnno...",
+    "..opnnnnnpo...",
+    "...oRRRRRo....",
+    "..oRRRRRRRo...",
+    ".oRRRRRRRRRo..",
+    ".oRRRRRRRRSSo.",
+    ".onSRRRRRRSno.",
+    "..oRRRRRRSSo..",
+    "..oSSSSSSSSo..",
+    "...oJJoJJo....",
+    "...oJJoJJo....",
+    "...oKKoKKo....",
+    "...oo..oo.....",
+]
+villager_b = [
+    "....oooooo....",
+    "...oqqqqqqo...",
+    "..oqnnnnnno...",
+    "..onnnnnnno...",
+    "..onennnneo...",
+    "..onnnnnnno...",
+    "..opnnnnnpo...",
+    "...oRRRRRo....",
+    "..oRRRRRRRo...",
+    ".oRRRRRRRRRo..",
+    ".oRRRRRRRRSSo.",
+    ".onSRRRRRRSno.",
+    "..oRRRRRRSSo..",
+    "..oSSSSSSSSo..",
+    "...oJJoJJo....",
+    "..oJJo.oJJo...",
+    "..oKKo.oKKo...",
+    "..oo....oo....",
+]
+
+# 士兵：16x18，盔甲+盾+剑
+soldier_a = [
+    ".....oooooo.....",
+    "....oVVVVVVo....",
+    "...oVVuuuuVVo...",
+    "...ouvvvvvuuo...",
+    "...ovunnnnnuo...",
+    "...ounnnnnnuo...",
+    "....opnnnpo.....",
+    "....oRRRRRo.....",
+    "...otttttttto...",
+    "..outtwRwtttuo..",
+    "..outwRRRRwtuo..",
+    "..oouvRRRRvuuo..",
+    ".oXouttRRttuoX..",
+    ".oXouUoRRoUuoX..",
+    "..oouvRRRRvuoo..",
+    "...ottttttto....",
+    "...oiiioiio.....",
+    "...okko.oko.....",
+]
+soldier_b = [
+    ".....oooooo.....",
+    "....oVVVVVVo....",
+    "...oVVuuuuVVo...",
+    "...ouvvvvvuuo...",
+    "...ovunnnnnuo...",
+    "...ounnnnnnuo...",
+    "....opnnnpo.....",
+    "....oRRRRRo.....",
+    "...otttttttto...",
+    "..outtwRwtttuo..",
+    "..outwRRRRwtuo..",
+    "..oouvRRRRvuuo..",
+    ".oXouttRRttuoX..",
+    ".oXouUoRRoUuoX..",
+    "..oouvRRRRvuoo..",
+    "...ottttttto....",
+    "...oiiioiio.....",
+    "..okko...oko....",
+]
+
+# 尸体（平躺）
+corpse_human = [
+    "....oooooo..........",
+    "...oqqnnnno.........",
+    "..oqnWnnnnoo........",
+    "..onnnnRRRRRooooo...",
+    "...opRRRRRSSSSSS0o..",
+    ".....oJJJoJJJJo.....",
+    "....oKKo.oKKo.......",
+    "....oo...oo.........",
+]
+corpse_zombie = [
+    "....oooooo..........",
+    "...obbbbbbo.........",
+    "..obdbbbccbo........",
+    "..oaooffffffoooo....",
+    "...ocfffgghhffgo....",
+    ".....oJJJoJJo.......",
+    "....oKKo.oKKo.......",
+    "....oo...oo.........",
+]
+
+# =====================================================================
+# 建筑
+# =====================================================================
+
+townhall = [
+    "................oooooooooo................",
+    "...............oBBBBBBBBBBo...............",
+    "..............oBBBBBBBBBBBoo..............",
+    ".............oBBBBBBBBBBBBBBo.............",
+    "............oBBBBBCCBBBBBBBBBo............",
+    "...........oBBBBCoCoBBBBBBBBBBo...........",
+    "..........oBBBBBBBCCBBBBBBBBBBBo..........",
+    ".........oBBBBBBBBCCBBBBBBBBBBBBo.........",
+    "........oBBBBBBBBCCBBBBBBBBBBBBBBo........",
+    ".......oBBBBBBBBCCBBBBBBBBBBBBBBBBo.......",
+    "......oBBBBBBBBCCBBBBBBBBBBBBBBBBBBo......",
+    ".....oBBBBBBBBCCBBBBBBBBBBBBBBBBBBBBo.....",
+    "....oBBBBBBBBCCBBBBBBBBBBBBBBBBBBBBBBo....",
+    "...oBBBBBBBBCCBBBBBBBBBBBBBBBBBBBBBBBBo...",
+    "..oooooooooooooooooooooooooooooooooooooo..",
+    "..oyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyo..",
+    "..oyAAAyyyzzzyyyyAAAAyyyyzzzyyyyAAAAyyyo..",
+    "..oyAAAyyyzzzyyyyAAAAyyyyzzzyyyyAAAAyyyo..",
+    "..oyyyyzzzyyyyzzzyyyyzzzyyyyzzzyyyyyyyyo..",
+    "..oyyzzzyyyyzzzyyyyzzzyyyyzzzyyyyzzzyyyo..",
+    "..oyyyyyyyyyyHHHyyyyyyyyyHHHyyyyyyyyyyyo..",
+    "..oyyyyAAAAyyyHHHHyyyyyyHHHHyyyAAAAyyyyo..",
+    "..oyyyyAAAAyyyzHHHyyyyyyHHHzHHHAAAAyyyyo..",
+    "..oyyyyAAAyyyooHHHoooyoooHHHoooyyAAAyyyo..",
+    "..oyyyyAAyyyooyyyyyoooyyyyyooyyyyAAyyyo...",
+    "..oyyyyyyyyoyyoyyyyooyyyyyoyyyoyyyyyyyyo..",
+    "..oyyyyyyyoyyyoyyyyoooyyyyyoyyyoyyyyyyyo..",
+    "..oyyyyyyyoyyyyoooooooyyyyoyyyyoyyyyyyyo..",
+    "..oyyyyyyyoyyyyHHHHHyyyoyyyyoyyyoyyyyyyo..",
+    "..oyyyyyyyoyyyyoHHHHHHHyoyyyoyyyoyyyyyyo..",
+    "..oyyyyyyyoyyyyoHHHHHHHyoyyyoyyyoyyyyyyo..",
+    "..oyyyyyyyoyyyyoHHHHHHHyoyyyoyyyoyyyyyyo..",
+    "..oyyAAAAyoyyyyoHHHHHHHyoyyyoyyyoyAAAAyo..",
+    "..oyyAAAAyoyyyyyoHHHHHyooyyyoyyyoyAAAAyo..",
+    "..oyyAAAAyoyyyyyoooooooyoyyyoyyyoyAAAAyo..",
+    "..oyyzzzzyoyyyyyyyyyyyyyoyyyoyyyoyzzyyyo..",
+    "..oyyyyyyyoyyyyyyyyyyyyyoyyyoyyyoyyyyyyo..",
+    "..oyyyyyyyoyyyyyOyyyyyyyoyyyoyyyoyyyyyyo..",
+    "..oyyyyyyyoyyyyOOyyyyyyyoyyyoyyyoyyyyyyo..",
+    "..oyzzzzzyoyyyOOyyyyyyyyoyyyoyyyoyzzzzzo..",
+    "..oyAAAAAyoyyyOOyyyyyyyyoyyyoyyyoyAAAAyo...",
+    "..oyAAAAAyoyyOOyyyyyyyyyoyyyoyyyoyAAAAyo...",
+    "..oyyyyyyyoyyOOyyyyyyyyyyoyyoyyyoyyyyyyo...",
+    "..oyyyyyyyoyOOyyyyyyyyyyyoyyoyyyoyyyyyyo...",
+    "..oyyyyyyyoyOOOOOOOOOOOOOOyyoyyyoyyyyyyo...",
+    "..oyzzzzzyoyyyyyyyyyyyyyyyoyyoyyyoyzzzzzo..",
+    "..oyyyyyyyoyyyyyyyyyyyyyyyoyyyyyoyyyyyyo...",
+    "..oooooooooooooooooooooooooooooooooooooo...",
+]
+
+tower = [
+    "............oooooooo............",
+    "...........oBBBBBBBBo...........",
+    "..........oBBBBBBBBBBo..........",
+    ".........oBBBBBBBBBBBBo.........",
+    "........oBBBBBBBBBBBBBBo........",
+    ".......oBBBBBBBBBBBBBBBBo.......",
+    "......oBBBBBBBBBBBBBBBBBBo......",
+    ".....oooooooooooooooooooooo.....",
+    ".....oEEEEEEEEEEEEEEEEEEEEo.....",
+    ".....oEEFFEEFFEEFFEEFFEEEEo.....",
+    ".....oEEFFEEFFEEFFEEFFEEEEo.....",
+    ".....oGGGGGGGGGGGGGGGGGGGGo.....",
+    ".....oyyyyyyyyyyyyyyyyyyyyo.....",
+    ".....oyyAAAAyyyyyzzzyyyyyyo.....",
+    ".....oyyAAAyyzzzzzzzyyyyyyo.....",
+    ".....oyyyyyyzzzyyyzzzyyyyyyo....",
+    ".....oyyyyyyzzzyyyzzzyyyyyyo....",
+    ".....oyyyyyyzzzoooHHyyyyyyyo....",
+    ".....oyyyyyyzzzooyHHyyyyyyyo....",
+    ".....oyyyyyyzzzooHHHyyyyyyyo....",
+    ".....oyyyyyyzzzooHHyyyyyyyyyo...",
+    ".....oyyyyyyzzzooHHyyyyyyyyyo...",
+    ".....oyyyyyyzzzoooyyyyyyyyyyo...",
+    ".....oyyyyyyzzzoooooooyyyyyyo...",
+    ".....oyyyyyyzzzyyyyyyyyyyyyyo...",
+    ".....oyyyyyyzzzyyyyyyyyyyyyyo...",
+    ".....oyAAAyyzzzyyyyyyyyyyyyyo...",
+    ".....oyAAAyyzzzyyyyyyyyyyyyyo...",
+    ".....oyyyyyyzzzyyyyyyzzzyyyyo...",
+    ".....oyyyyyyzzzyyyyyyzzzyyyyo...",
+    ".....oyyyyyyzzzyyyyyyzzzyyyyo...",
+    ".....oyyyyyyzzzyyyyyyzzzyyyyo...",
+    ".....oyyyyyyzzzyyyyyyzzzyyyyo...",
+    ".....oyyyyyyzzzyyyyyyzzzyyyyo...",
+    ".....oyyyyyyzzzyyyyyyzzzyyyyo...",
+    ".....oyyyyyyzzzyyyyyyzzzyyyyo...",
+    ".....oyyyyAAAAyyyzzzyyyyzzzyyo..",
+    ".....oyyyyAAAAyyyzzzyyyyzzzyyo..",
+    ".....oyyyyyyyyyyyyyyyyyyyyyyo...",
+    ".....oyyyyyyyyyyyyyyyyyyyyyyo...",
+    ".....oGGGGGGGGGGGGGGGGGGGGGGo...",
+    "......oooooooooooooooooooooo....",
+]
+
+barracks = [
+    "..............oooooo..................",
+    "............ooBBBBBBoo................",
+    "...........oBBBBBBBBBBo...............",
+    "..........oBBBBBBBBBBBBo..............",
+    ".........oBBBBBBBBBBBBBBo.............",
+    "........oBBBBBBBBBBBBBBBBo............",
+    ".......oBBBBBBBBBBBBBBBBBBo...........",
+    "......oBBBBBBBBBBBBBBBBBBBBo..........",
+    ".....oBBBBBBBBBBBBBBBBBBBBBBo.........",
+    "....oBBBBBBBBBBBBBBBBBBBBBBBBo........",
+    "...oBBBBBBBBBBBBBBBBBBBBBBBBBBo.......",
+    "..oBBBBBBBBBBBBBBBBBBBBBBBBBBBBo......",
+    ".oooooooooooooooooooooooooooooooo.....",
+    ".oEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEo.....",
+    ".oEEFFEEEEFFEEEEFFEEEEFFEEEEFFEo.....",
+    ".oEEFFEEEEFFEEEEFFEEEEFFEEEEFFEo.....",
+    ".oGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGo.....",
+    ".oDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDo.....",
+    ".oDDDDHHHHHDDDDDDDDDDDDDHHHHHDDDo.....",
+    ".oDDDHDDDDHDDDDDDDDDDDDDHDDDDHDDo.....",
+    ".oDDDHHHDHHHDDDDDDDDDDDDHHHDHHHDo.....",
+    ".oDDDDHHHHDDDDDDDDGGGGGDDHHHHHDDo.....",
+    ".oDDDDDDDDDDDDDDDDGGGGGDDDDDDDDDo.....",
+    ".oDDDDDDDDDDDDDDDDGGGGGDDDDDDDDDo.....",
+    ".oDDDDDDDDDDDDDDDDGGGGGDDDDDDDDDo.....",
+    ".oDDDDDDDDDDUUUUDDGGGGGDDDDUUUUDDo....",
+    ".oDDDDDDDDDDUUUUDDGGGGGDDDDUUUUDDo....",
+    ".oDDDDDDDDDDDUUDDGGGGGGGDDDDUUDDDo....",
+    ".oDDDDDDDDDDDDDDDGGGGGGGDDDDDDDDDo....",
+    ".oDDDDDDDDDDDDDDDGGGGGGGDDDDDDDDDo....",
+    ".oDDDDDDDDDDDDDDDDGGGGGDDDDDDDDDDo....",
+    ".oDDDDDDDDDDDDDDDDDGGGDDDDDDDDDDDo....",
+    ".oDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDo....",
+    ".oDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDo....",
+    ".oyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyo...",
+    "..oooooooooooooooooooooooooooooooo...",
+]
+
+house = [
+    "...........oooooooo...........",
+    ".........ooBBBBBBBBoo.........",
+    "........oBBBBBBBBBBBBo........",
+    ".......oBBBBBBCCBBBBBBo.......",
+    "......oBBBBBBCCBBBBBBBBo......",
+    ".....oBBBBBBCCBBBBBBBBBBo.....",
+    "....oBBBBBBCCBBBBBBBBBBBBo....",
+    "...oBBBBBBCCBBBBBBBBBBBBBBo...",
+    "..oBBBBBBCCBBBBBBBBBBBBBBBBo..",
+    ".oBBBBBBCCBBBBBBBBBBBBBBBBBBo.",
+    "oBBBBBBCCBBBBBBBBBBBBBBBBBBBBo",
+    "oooooooooooooooooooooooooooooo",
+    "oEEEEEEEEEEEEEEEEEEEEEEEEEEEEo",
+    "oEEEEFFEEEEEEEEFFEEEEEEFFEEEEo",
+    "oEEEEFFEEEEEEEEFFEEEEEEFFEEEEo",
+    "oGGGGGGGGGGGGGGGGGGGGGGGGGGGGo",
+    "oDDDDDDDDDDDDDDDDDDDDDDDDDDDDo",
+    "oDDDDDDDDDDDDDDGGGGGGDDDDDDDDo",
+    "oDDHHHDDDDDDDDDGGGGGGDDHHHDDDo",
+    "oDHHHHHDDDDDDDDGGGGGGDDHHHHHDo",
+    "oDHHHHHDDDDDDDDGGGGGGDDHHHHHDo",
+    "oDDHHHDDDDDDDDDGGGGGGDDDHHHDDo",
+    "oDDDDDDDDDDDDDDGGGGGGDDDDDDDDo",
+    "oDDDDDDDDDDDDDDGGGGGGDDDDDDDDo",
+    "oDDDDDDDDDDDDDDGGGGGGDDDDDDDDo",
+    "oDDDDDDDDDDDDDDDGGGGDDDDDDDDDo",
+    "oDDDDDDDDDDDDDDDDDDDDDDDDDDDDo",
+    "oDDDDDDDDDDDDDDDDDDDDDDDDDDDDo",
+    "oyyyyyyyyyyyyyyyyyyyyyyyyyyyyo",
+    ".oooooooooooooooooooooooooooo.",
+]
+
+farm = [
+    "............................................",
+    "...oooooo...................................",
+    "..oBBBBBBo..................................",
+    "..oBBBBBBo..........o.o.....................",
+    "...oEEEEo............ooo....................",
+    "....oEEo.............oFo....................",
+    "....oEEo............oFFFo...................",
+    "....oEEo...........oFFoFFo..................",
+    "....oEEo..........oFFo.oFFo.................",
+    "....oEEo.........oFFo...oFFo................",
+    "....oEEo........oFFo.....oFFo...............",
+    "....oEEo.......oFFo.......oFFo..............",
+    "....oEEo......oFFo.........oFFo.............",
+    "....oEEo.....oFFo...........oFFo............",
+    "....oEEo....oFFo.............oFFo...........",
+    "....oEEo...oooooooooooooooooooooooo.........",
+    "....oEEooooIrrrrrIIrrrrrIIrrrrrIIrrro.......",
+    "....oEEoooorIrrrIIrrrrrIIrrrrrIIrrrIo.......",
+    "....oEEoooorrIrrIIrrrrrIIrrrrrIIrrIIo.......",
+    "....oEEoooorrrrrrIIrrrrrIIrrrrrIIrrIo.......",
+    "....oEEoKoooooJooooooJooooooJooooooJo.......",
+    "....oEEoKoooooJooooooJooooooJooooooJo.......",
+    "....oGGGoKooooJooooooJooooooJooooooJo.......",
+    ".....oooKoooooJooooooJooooooJooooooJo.......",
+    "........KoooooJooooooJooooooJooooooJo.......",
+    "........KoooooJooooooJooooooJooooooJo.......",
+    "........KoooooJooooooJooooooJooooooJo.......",
+    "........oooooooooooooooooooooooooooo.......",
+]
+
+graveyard = [
+    "...............ooooo..................",
+    "..............oo000oo.................",
+    ".............o0010000o................",
+    "............o0001000000o..............",
+    "...........o000000000000o.............",
+    "..........ooo000000000ooo.............",
+    "............o000222000o...............",
+    ".............o0022200o................",
+    "..............oo0220o.................",
+    "................o22o..................",
+    "................o22o..................",
+    "...........ooooo22ooooo...............",
+    "..........oQQQQQ22QQQQQQo.............",
+    "..........oQPPQQQ22QPPQQQo.............",
+    "..........oQPPQQQ22QPPQQQo.............",
+    "..........oQQQQQQ22QQQQQQo.............",
+    "..........ooQQQQQ22QQQQQoo.............",
+    ".........KoooooooooooooooK............",
+    "........KKKKKKKKKKKKKKKKKKK...........",
+    ".......KKKPK.KKKKK.KKKPKKKKK..........",
+    "......KKKKKKKKKKKKKKKKKKKKKKK.........",
+    ".....KKK.KKKKKLKKKKKKK.KKKKKKK........",
+    "....KKKKKKKKKLMLKKKKKKKKKKKKKKK.......",
+    "...KKKK.KKKKKLMLLKKKKK.KKKKKKKKK......",
+    "..KKKKKKKKKKKLMLMKKKKKKKKKKKKKKKK.....",
+    "..KKKKK.KKKKKLMLLKKKKKK.KKKKKKKKK.....",
+    "..KKKKKKKKKKKKMLMKKKKKKKKKKKKKKKK.....",
+    "...KKKKK.KKKKKKLLKKKKKK.KKKKKKKK......",
+    "....KKKKKKKKKKKKKKKKKKKKKKKKKKK.......",
+    ".....KKK.KKKKKKKKKKKK.KKKKKKK.........",
+    "......KKKKKKKKKKKKKKKKKKKKKKK.........",
+    "........KKKKKKKKKKKKKKKKKKK...........",
+    "..........K.K.K.K.K.K.K.K.............",
+]
+
+# =====================================================================
+# 废墟
+# =====================================================================
+
+ruin_townhall = [
+    "..................oooooo................",
+    "......oooo.......oBBBCCCo........oooo....",
+    ".....oBBCo......ooBBCCoo.......ooCCCoo..",
+    "....oBBCCoo....oGGoooGGo......oBBCBCCo..",
+    "...oyyyzzyyo...oyyzzyyyyo....oyyzzyyyo..",
+    "...oyAAzyzzyoooyyAAyzyzyoo..oyyAAzyzyyo.",
+    "..oGoyzyzyyzGoyGoyzyzyzyyGoyGoyzyzyyyyo.",
+    "..oooyyzzyyyoooyyyzzyyyyoooyyyzyyzzyyo..",
+    "...oooGoyGGooooyyoGGyoGGooooyyGGGoyooo...",
+    "....oGoyyoGGooyyyoGGooyyGooyyyGGooo.....",
+    "..oooooyyyoGGooyoooGGoyyGGoyyoGGyoooo...",
+    ".oGGooooyyGGoyyooGGooyyGGoyyyoGGoyyoo...",
+    "..ooGGGoyyyoGoyoooGGoyyoGGoyoGGoyyoooo..",
+    "...oGGoooyyoyyoGGooyyoGGooyyoGGooyyo....",
+    "..oooGGGoyyoGGooyyoGGooyyoGGooyyoGGooo..",
+    ".oGGooooyyGGoyyooGGooyyGGoyyyoGGoyyoo...",
+    ".ooGGGoyyyoGoyoooGGoyyoGGoyoGGoyyoooo...",
+    "..oGGoooyyoyyoGGooyyoGGooyyoGGooyyo.....",
+]
+
+ruin_tower = [
+    "........oooooo..........",
+    ".......oBBCCCo..........",
+    "......ooBCCBBoo.........",
+    ".....oyyoGGooyyo........",
+    "....oyyzyyzzyyyyo.......",
+    "....oyAyyzyyzyyyo.......",
+    "..oooyyyyzyyyzyooo......",
+    ".oGGooyyzyyyzzyyoGGoo...",
+    "..oGGoyyzzyyyyyoGGGGo...",
+    "...oooyyyzyyyyyoGooo....",
+    "..oooyyyyzyzyyyyo.......",
+    ".oGGoyyzzyyyzyyyo.......",
+    "..ooyyyyzyyyyzyyyo......",
+    "...oyyzzyyyzyyyyyo......",
+    "..oyyyyyzyyyyzyyyyo.....",
+    "..oyzyyyyyzyyyyyzyo.....",
+    "...oyzzyyyyyzyyyyo......",
+    "...oyyyzyyzyyyyzyo......",
+]
+
+ruin_barracks = [
+    "........oooooo......................",
+    "......ooBBCCCo......................",
+    ".....oBBCCCCBBoo...........oooo.....",
+    "....ooBBCCBBBBoo..........oBCCo.....",
+    "...oGGooGGGooooo..........oyzyo.....",
+    "..oyyyooyyyzzyyo....oooo.oGoyGGo....",
+    "..oyzyoyyAzyzyyo...oyyyo.ooyyyoo....",
+    ".oGoyyoyyzzyzyyoo.oyyzyyoooyyyyo....",
+    ".oooyyoyyzzyyyyoooyyzzyyzoyyzyyyo...",
+    "..oooGoyyzyyyzyooyyyzyyyzoyyzzyyyo..",
+    "....oooyyzzyyyyooyyzzyyyzyoyyzyyyo..",
+    "...oooyyyzyyyzyyoyyyzyzyyyyoyyyyyo..",
+    "..oGGooyyyzzyyyyoyyzzyyyyyzyyyyyo...",
+    "...oooyyzyyyzyyyoyyyyzyyzyyyyzyyo...",
+    "..oooyyyzzyyyzyyoyzyyyyzyyyzyyyyo...",
+    "..oyzyyyyzyyyzyyyoyzzyyyyzyyyzyyo...",
+    "...oyzzyyyyzyyyyooyyyzyyzyyyyzyyo...",
+]
+
+ruin_house = [
+    "........oooooo........",
+    "......ooBBCCoo........",
+    ".....oBBCCBBoo........",
+    "....ooBCCBBooooo......",
+    "...oyyooGGGooyyo......",
+    "..oyzyooyyzooyzyo.....",
+    "..oyyyooyzzyoyzyyo....",
+    ".oGoyyoyyzyyoyyzyyo...",
+    ".oooyyoyyzzyoyzzyyo...",
+    "..oooyoyyzyyoyyzyyyo..",
+    "...oooyyyzzyoyzzyyyo..",
+    "..oooyyyyzyyoyyyzyyo..",
+    "..oGoyyzzyyyyzyyyyyo..",
+    "..oooyyyzyyzyyyzyyyo..",
+    "..oyzyyyyzzyyyyzyyyo..",
+    "...oyzzyyyyyzyyyyyo...",
+]
+
+ruin_farm = [
+    "........oooooo..............",
+    "......ooBBCCoo..............",
+    ".....oBBCCBBoo.....oo.......",
+    "....ooGGGoooGo....oBBo......",
+    "...oyyoooyyooGGo..oCCo......",
+    "..oyzyoooyzyoGGo.oyzyo......",
+    "..oyyyooyzzyoGGo.oGoyGo.....",
+    ".oooyyooyyzyooGo.ooyyoo.....",
+    ".oGGooyoyyzzyooGo.oyzyo.....",
+    "..oooyyyyzyyyooooooyzyoo....",
+    "..oooyyzzyyyyyyyooyyzyyo....",
+    "...ooyyyzzyyyzyyyoyzzyyo....",
+    "...oyyyyzyyzyyyzzyoyyyyo....",
+    "...oyzzyyyzyyyyzyooyzyyo....",
+    "....oyyzyyyzzyyyyooyzyyo....",
+]
+
+# =====================================================================
+# 装饰
+# =====================================================================
+
+tree_big = [
+    "............oooooo...........",
+    "..........oo011111oo.........",
+    ".........o01111111Z0o.......",
+    "........o0111111111Z0o......",
+    ".......o011111111111ZZo.....",
+    "......o01111111111111ZZo....",
+    ".....o0111110101111111Z0o...",
+    "....o0111110Z0Z01111111Z0o..",
+    "....o0111110Z0Z01111111Z0o..",
+    "...o01111110Z0Z011111111Z0o.",
+    "...o01111110Z0Z011111111Z0o.",
+    "..o011111110Z0Z0111111111Z0o",
+    "..o011111110Z0Z0111111111Z0o",
+    "..o0Z1111110Z0Z0111111111Z0o",
+    "..o0Z1111110Z0Z0111111111Z0o",
+    "..o0ZZ111110Z0111111111ZZ0o.",
+    "...o0ZZ11111001111111ZZZ0o..",
+    "...o00ZZZ1110001111ZZZZ00o..",
+    "....o00ZZZZ000000ZZZZZ00o...",
+    ".....oo00ZZZZZZZZZZZ000o....",
+    ".......oo000000000000o......",
+    ".........oo0033320oo........",
+    "...........o0233220.........",
+    "...........o0233220.........",
+    "..........o023332220........",
+    "..........o023322220........",
+    "..........o023322220........",
+    ".........oo023322220o.......",
+    "........oo00233222200o......",
+    ".......o00002332222000o.....",
+    "......o0000023322200000o....",
+    ".....o000000233220000000o...",
+    ".....ooooooo333200ooooooo...",
+    "...........o333220..........",
+    "..........o3332220..........",
+    "..........o3322220..........",
+    ".........o332222220.........",
+    "........o3322222220.........",
+    "........oooooooooooo........",
+]
+
+tree_small = [
+    ".........oooooo........",
+    ".......oo01111Zoo......",
+    "......o01111111ZZo.....",
+    ".....o0111111111Z0o....",
+    "....o0111101101111Z0o..",
+    "...o0111110Z0Z111111Z0o",
+    "...o0111110Z0Z111111Z0o",
+    "..o01111110Z0Z1111111Zo",
+    "..o0Z111110Z0Z1111111Zo",
+    "..o0ZZ11111001111111Zo.",
+    "...o0ZZ111110111111ZZo.",
+    "....o00ZZZ0000011ZZ0o..",
+    ".....oo00ZZZZZZZ000o...",
+    ".......oo0333200oo.....",
+    ".........o233220.......",
+    ".........o233220.......",
+    "........o23332220......",
+    "........o23322220......",
+    ".......o023332220o.....",
+    "......o00233222200o....",
+    "......oooo3332200oo....",
+    ".........o233220.......",
+    "........o2332220.......",
+    "........o2322220.......",
+    ".......o23322220.......",
+    ".......oooooooooo......",
+]
+
+bush = [
+    "....oooooo....",
+    "..oo01111Zoo..",
+    ".o011111111Zo.",
+    "o011110110111Zo",
+    "o011110Z0Z111Zo",
+    "o011110Z0Z111Zo",
+    "o011111000111Zo",
+    ".o0111111111Zo",
+    "..oo0ZZZZZ0oo.",
+    "....oooooo....",
+]
+
+rock = [
+    "....oooooo....",
+    "..ooyyAAyyo...",
+    ".oyyAAAAyyzo..",
+    "oyAAyyyyyzzzo.",
+    "oyAyyyyyzzzzyo",
+    "oyyyyyzzzzyyyo",
+    ".oyyzzzzyyyyo.",
+    "..oozzyyyyyo..",
+    "....oooyyoo...",
+    "......ooo.....",
+]
+
+stump = [
+    "..oooooooo..",
+    ".oEEEEEEEEo.",
+    "oEFFEEFFEFFo",
+    "oFFGGFFGGFFo",
+    "oGGGFFGGGGGo",
+    ".oGGGGGGGGo.",
+    "..oGGGGGGo..",
+    "..oFGGGGFo..",
+    "..oGGGGGGo..",
+    "..oGGGGGGo..",
+    ".ooGGGGGGoo.",
+    "oooooooooooo",
+]
+
+bones = [
+    "..ooo...ooo...",
+    ".oPPPo.oPPPo..",
+    ".oPQPo.oQPPo..",
+    "..oPPooooPPo..",
+    "...oPPQPPPo...",
+    "..oPPoQoPPo...",
+    ".oPPo..oPPo...",
+    ".oQPo..oQPo...",
+    "..oo....oo....",
+]
+
+# 箭、酸液、旗、金币
+arrow = [
+    "..oo........",
+    "oWWoooooooUo",
+    "oWggggggggUo",
+    ".oWWooooooo.",
+    "...oo.......",
+]
+
+acid_a = [
+    "..oooo..",
+    ".oLMLLo.",
+    "oLMLMLLo",
+    "oLLMLMNo",
+    "oMLMLMNo",
+    "oNMLMNN o",
+    ".oNMNN o",
+    "..oooo..",
+]
+acid_b = [
+    "..oooo..",
+    ".oLMLLo.",
+    "oLMLLMLo",
+    "oLLMLLNo",
+    "oMLMLLNo",
+    "oNMLMNN o",
+    ".oNMNN..",
+    "..oooo..",
+]
+
+flag = [
+    "......oo........",
+    "....ooLLoo......",
+    "...oLLMMLLo.....",
+    "...oLMooMLo.....",
+    "...oLMooMLo.....",
+    "...oLLMMLLo.....",
+    "....oLLLLo......",
+    ".....oLLo.......",
+    "......oo........",
+    "......oGo.......",
+    "......oEo.......",
+    "......oEo.......",
+    "......oEo.......",
+    "......oEo.......",
+    "......oEo.......",
+    "......oEo.......",
+    "......oEo.......",
+    "......oEo.......",
+    "......oEo.......",
+    "......oGGGo.....",
+    ".....ooGGGoo....",
+    "....oooooooo....",
+]
+
+coin = [
+    "....oooo....",
+    "..ooXXXrro..",
+    ".oXXrrrrrro.",
+    "oXrrrWrrrsso",
+    "oXrrWrrrrsso",
+    "oXrrWrrrrsso",
+    "oXrrrWrrsrso",
+    "oXrrrrrssrso",
+    "oXrrrsrrrsso",
+    ".oXrrrrsrro.",
+    "..oXrrsrro..",
+    "....oooo....",
+]
+
+# 血渍
+blood_red = [
+    "...oo.......",
+    "..oOloo.....",
+    ".oOllOo..oo.",
+    "oOllllOooOlo",
+    "oOlllOoOlllo",
+    ".oOllOoOllo.",
+    "..ooOo.oOo..",
+    "....o...o...",
+]
+blood_green = [
+    "...oo.......",
+    "..oNao.....",
+    ".oaNaa..oo.",
+    "oaNaaaaooNo",
+    "oaannaoaNNa",
+    ".oaNnaoaNno",
+    "..ooao.oNo.",
+    "....o...o...",
+]
+
+# 粒子：烟尘、火星、像素点（特效不是生物/建筑）
+smoke = [
+    "..oooo....",
+    ".oPPPPoo..",
+    "oPPQQPQo..",
+    "oPQQQQPo..",
+    "oPPQQQPo..",
+    ".oPPPPo...",
+    "..oooo....",
+]
+spark = [
+    "...o...",
+    "..oXo..",
+    ".oXWXo.",
+    "oXWWWXo",
+    ".oXWXo.",
+    "..oXo..",
+    "...o...",
+]
+
+# =====================================================================
+# 地形瓦片（16x16）
+# =====================================================================
+
+def tile_art(seed, base, dark, light, accents=()):
+    """生成带像素噪点的 16x16 瓦片；不使用纯色块。"""
+    rng = random.Random(seed)
+    img = Image.new("RGBA", (16, 16), base)
+    for y in range(16):
+        for x in range(16):
+            r = rng.random()
+            if r < 0.10:
+                img.putpixel((x, y), dark)
+            elif r < 0.19:
+                img.putpixel((x, y), light)
+    # 小草簇
+    for _ in range(2):
+        x = rng.randrange(1, 13)
+        y = rng.randrange(2, 14)
+        img.putpixel((x, y), dark)
+        img.putpixel((x + 1, y - 1), dark)
+        img.putpixel((x + 2, y), dark)
+    for ch, col, cnt in accents:
+        for _ in range(cnt):
+            x = rng.randrange(1, 15)
+            y = rng.randrange(1, 15)
+            img.putpixel((x, y), col)
+            img.putpixel((x, y + 1), (40, 90, 40, 255))
+    return img
+
+
+def tile_dirt_art(seed, base, dark, light, pebble):
+    rng = random.Random(seed)
+    img = Image.new("RGBA", (16, 16), base)
+    for y in range(16):
+        for x in range(16):
+            r = rng.random()
+            if r < 0.13:
+                img.putpixel((x, y), dark)
+            elif r < 0.23:
+                img.putpixel((x, y), light)
+    for _ in range(3):
+        x = rng.randrange(1, 14)
+        y = rng.randrange(1, 14)
+        img.putpixel((x, y), pebble)
+        img.putpixel((x + 1, y), pebble)
+        img.putpixel((x, y + 1), dark)
+    return img
+
+
+def tile_stone_art(seed):
+    rng = random.Random(seed)
+    img = Image.new("RGBA", (16, 16), (122, 126, 118, 255))
+    # 石砖错缝
+    mortar = (86, 90, 86, 255)
+    light = (148, 152, 142, 255)
+    dark = (104, 108, 102, 255)
+    for y in range(16):
+        row = y // 8
+        off = 0 if ((y // 4) % 2 == 0) else 8
+        for x in range(16):
+            if y % 4 == 0 or (x + off) % 8 == 0:
+                img.putpixel((x, y), mortar)
+            else:
+                r = rng.random()
+                if r < 0.15:
+                    img.putpixel((x, y), dark)
+                elif r < 0.28:
+                    img.putpixel((x, y), light)
+    return img
+
+
+def tile_grave_art(seed):
+    rng = random.Random(seed)
+    img = Image.new("RGBA", (16, 16), (52, 46, 40, 255))
+    dark = (38, 34, 30, 255)
+    light = (72, 64, 54, 255)
+    bone = (168, 160, 140, 255)
+    for y in range(16):
+        for x in range(16):
+            r = rng.random()
+            if r < 0.16:
+                img.putpixel((x, y), dark)
+            elif r < 0.24:
+                img.putpixel((x, y), light)
+    for _ in range(2):
+        x = rng.randrange(1, 13)
+        y = rng.randrange(1, 14)
+        img.putpixel((x, y), bone)
+        img.putpixel((x + 2, y), bone)
+        img.putpixel((x + 1, y + 1), bone)
+    x = rng.randrange(1, 12)
+    y = rng.randrange(1, 12)
+    for d in range(4):
+        img.putpixel((x + d, y + (d % 2)), light)
+    return img
+
+
+
+# =====================================================================
+# 细节版草地 / 河水 / 河岸（16x16，带草叶、花、水波）
+# =====================================================================
+
+GRASS_BASE = (91, 148, 64, 255)
+GRASS_MID = (79, 132, 55, 255)
+GRASS_DARK = (62, 110, 47, 255)
+GRASS_DEEP = (52, 94, 41, 255)
+GRASS_LIGHT = (111, 168, 72, 255)
+GRASS_HI = (140, 196, 92, 255)
+DIRT_LIGHT = (154, 122, 82, 255)
+
+
+def _draw_blade(img, rng, x, y, dark=False, tall=False):
+    """画一簇草叶（2~3 片，带根部阴影）。"""
+    h = rng.randint(2, 4) if tall else rng.randint(1, 3)
+    base = GRASS_DARK if dark else GRASS_MID
+    tip = GRASS_LIGHT if dark else GRASS_HI
+    for i in range(h):
+        yy = y - i
+        if 0 <= yy < 16 and 0 <= x < 16:
+            img.putpixel((x, yy), base if i < h - 1 else tip)
+    if rng.random() < 0.7:
+        xx = (x + 1) % 16 if rng.random() < 0.5 else x
+        if 0 <= xx < 16 and 0 <= y - 1 < 16:
+            img.putpixel((xx, y - 1), base)
+    # 根部一小块深色
+    if 0 <= y + 1 < 16 and 0 <= x < 16:
+        img.putpixel((x, y + 1), GRASS_DEEP)
+
+
+def tile_grass_new(seed, variant):
+    """清爽的草坪瓦片：大片底色 + 成簇草叶 + 偶尔小花，不再满屏噪点。"""
+    rng = random.Random(seed)
+    img = Image.new("RGBA", (16, 16), GRASS_BASE)
+    # 1) 一块柔和的深/浅色草皮（低频，不逐像素乱点）
+    for _ in range(2):
+        cx = rng.randrange(2, 13); cy = rng.randrange(3, 13)
+        col = (84, 138, 59, 255) if rng.random() < 0.6 else (98, 156, 68, 255)
+        w = rng.randint(3, 5); h = rng.randint(2, 3)
+        for dx in range(w):
+            for dy in range(h):
+                if dx in (0, w - 1) and dy in (0, h - 1):
+                    continue
+                img.putpixel(((cx + dx) % 16, (cy + dy) % 16), col)
+    # 2) 少量逐像素抖动
+    for _ in range(5):
+        x = rng.randrange(16); y = rng.randrange(16)
+        if img.getpixel((x, y)) == GRASS_BASE:
+            img.putpixel((x, y), (84, 138, 59, 255) if rng.random() < 0.5 else (98, 156, 68, 255))
+    # 3) 草叶簇：每块 2~4 簇，每簇 2~4 片叶
+    clusters = 2 + (variant % 3)
+    for _ in range(clusters):
+        x = rng.randrange(2, 14); y = rng.randrange(4, 15)
+        # 根部阴影
+        img.putpixel((x, min(15, y + 1)), (72, 124, 52, 255))
+        img.putpixel(((x + 1) % 16, min(15, y + 1)), (72, 124, 52, 255))
+        # 直立叶片
+        h = rng.randint(2, 4)
+        for i in range(h):
+            yy = y - i
+            if 0 <= yy < 16:
+                img.putpixel((x, yy), (80, 134, 56, 255) if i < h - 1 else (132, 184, 88, 255))
+        # 斜出的第二片叶
+        if rng.random() < 0.75:
+            img.putpixel(((x + 1) % 16, y), (62, 110, 46, 255))
+            img.putpixel(((x + 2) % 16, y - 1), (80, 134, 56, 255))
+            img.putpixel(((x + 2) % 16, y - 2), (112, 166, 76, 255))
+    # 4) 花卉点缀（只在部分瓦片）
+    if variant == 1:
+        x = rng.randrange(2, 14); y = rng.randrange(3, 13)
+        img.putpixel((x, y), (240, 236, 220, 255)); img.putpixel((x + 1, y), (222, 218, 202, 255))
+        img.putpixel((x, y + 1), (232, 208, 94, 255)); img.putpixel((x, y + 2), (72, 124, 52, 255))
+    elif variant == 2:
+        x = rng.randrange(2, 14); y = rng.randrange(3, 13)
+        img.putpixel((x, y), (232, 208, 94, 255)); img.putpixel((x + 1, y), (240, 226, 132, 255))
+        img.putpixel((x, y + 1), (72, 124, 52, 255))
+    elif variant == 3:
+        x = rng.randrange(2, 13); y = rng.randrange(3, 13)
+        img.putpixel((x, y), (204, 108, 122, 255)); img.putpixel((x + 1, y), (226, 150, 162, 255))
+        img.putpixel((x, y + 1), (72, 124, 52, 255))
+    elif variant == 4:
+        # 小石子 + 一朵黄花
+        x = rng.randrange(2, 12); y = rng.randrange(4, 13)
+        img.putpixel((x, y), (176, 170, 152, 255)); img.putpixel((x + 1, y), (140, 134, 120, 255))
+        img.putpixel((x, y + 1), (96, 92, 82, 255))
+    return img
+
+
+def tile_water_art(seed, frame):
+    rng = random.Random(seed)
+    base = (46, 111, 138, 255)
+    dark = (37, 90, 115, 255)
+    mid = (59, 134, 163, 255)
+    hi = (127, 201, 221, 255)
+    foam = (201, 237, 242, 255)
+    img = Image.new("RGBA", (16, 16), base)
+    for y in range(16):
+        for x in range(16):
+            r = rng.random()
+            if r < 0.22:
+                img.putpixel((x, y), dark)
+            elif r < 0.34:
+                img.putpixel((x, y), mid)
+    # 横向水波亮纹（两种帧错开位置）
+    streaks = [
+        (0, 3, 5), (8, 3, 4), (13, 5, 6),
+        (2, 8, 4), (10, 8, 5), (5, 12, 6),
+    ]
+    for (sx, sy, ln) in streaks:
+        if frame == 1:
+            sx = (sx + 3) % 16
+            sy = (sy + 1) % 16
+        for i in range(ln):
+            x = (sx + i) % 16
+            if i == 0 or i == ln - 1:
+                img.putpixel((x, sy), hi)
+            elif i == ln // 2:
+                img.putpixel((x, sy), foam)
+            else:
+                img.putpixel((x, sy), hi if (i + frame) % 2 == 0 else mid)
+    # 小水花
+    for _ in range(2):
+        x = rng.randrange(16); y = rng.randrange(16)
+        img.putpixel((x, y), foam)
+        img.putpixel(((x + 1) % 16, y), hi)
+    return img
+
+
+def tile_bank_art(seed, frame):
+    """河岸镶边（8x16 竖条）：左侧湿沙鹅卵石，右侧草皮与芦苇，贴在河边。"""
+    rng = random.Random(seed)
+    w, h = 8, 16
+    soil = (104, 88, 62, 255)
+    soil_d = (80, 68, 48, 255)
+    sand = (148, 132, 98, 255)
+    sand_l = (176, 160, 122, 255)
+    pebble = (132, 130, 122, 255)
+    pebble_d = (100, 98, 92, 255)
+    grass = (91, 148, 64, 255)
+    grass_d = (62, 110, 47, 255)
+    reed = (132, 176, 86, 255)
+    img = Image.new("RGBA", (w, h), soil)
+    for y in range(h):
+        for x in range(w):
+            r = rng.random()
+            # 右侧过渡到草地
+            if x >= 5:
+                img.putpixel((x, y), grass if r < 0.6 else grass_d)
+            elif x <= 1:
+                img.putpixel((x, y), sand_l if r < 0.5 else sand)
+            else:
+                img.putpixel((x, y), sand if r < 0.4 else (soil if r < 0.8 else soil_d))
+    # 鹅卵石
+    for _ in range(2):
+        x = rng.randrange(1, 4); y = rng.randrange(2, 14)
+        img.putpixel((x, y), pebble)
+        img.putpixel((x + 1, y), pebble_d)
+        if y + 1 < h:
+            img.putpixel((x, y + 1), pebble_d)
+    # 草叶/芦苇（向右上方伸出）
+    for _ in range(2 if frame == 0 else 3):
+        x = rng.randrange(4, 7); y = rng.randrange(5, 15)
+        hh = rng.randint(2, 4)
+        for i in range(hh):
+            if 0 <= y - i < h and 0 <= x + (1 if i > 1 else 0) < w:
+                img.putpixel((x + (1 if i > 1 else 0), y - i), reed if i < hh - 1 else grass_d)
+    return img
+
+
+def main():
+    made = {}
+
+    def put(name, rows):
+        img = sprite(rows)
+        made[name] = img
+        save(name, img)
+
+    put("zombie_walker_a", walker_a)
+    put("zombie_walker_b", walker_b)
+    put("zombie_runner_a", runner_a)
+    put("zombie_runner_b", runner_b)
+    put("zombie_brute", brute)
+    put("zombie_spitter", spitter)
+    put("villager_a", villager_a)
+    put("villager_b", villager_b)
+    put("soldier_a", soldier_a)
+    put("soldier_b", soldier_b)
+    put("corpse_human", corpse_human)
+    put("corpse_zombie", corpse_zombie)
+
+    def put_img(name, img):
+        made[name] = img
+        save(name, img)
+
+    put_img("townhall", make_townhall2())
+    put_img("tower", make_tower2())
+    put("barracks", barracks)
+    put("house", house)
+    put_img("farm", make_farm2())
+    put_img("graveyard", make_graveyard2())
+    ruin_specs = [("ruin_townhall", 46, 24, 1), ("ruin_tower", 28, 18, 2), ("ruin_barracks", 38, 20, 3), ("ruin_house", 30, 16, 4), ("ruin_farm", 42, 16, 5)]
+    for nm, rw, rh, sd in ruin_specs:
+        put_img(nm, make_ruin(rw, rh, sd))
+
+    put("tree_big", tree_big)
+    put("tree_small", tree_small)
+    put("bush", bush)
+    put("rock", rock)
+    put("stump", stump)
+    put("bones", bones)
+
+    put("arrow", arrow)
+    put("acid_a", acid_a)
+    put("acid_b", acid_b)
+    put("flag", flag)
+    put("coin", coin)
+    put("blood_red", blood_red)
+    put("blood_green", blood_green)
+    put("smoke", smoke)
+    put("spark", spark)
+    put_img("lumber_camp", make_lumber_camp())
+    put_img("quarry", make_quarry())
+    put_img("barricade", make_barricade())
+    put_img("brazier", make_brazier())
+    put_img("hammer", make_hammer())
+    put_img("wood", make_wood())
+    for nm, rw, rh, sd in [("ruin_lumber", 46, 18, 21), ("ruin_quarry", 48, 20, 22),
+                           ("ruin_barricade", 30, 13, 23), ("ruin_brazier", 26, 14, 24)]:
+        put_img(nm, make_ruin(rw, rh, sd))
+
+    # 地形
+    tiles = {}
+    for i in range(5):
+        im = tile_grass_new(100 + i, i)
+        save("tile_grass_%d" % i, im)
+        tiles["grass%d" % i] = im
+    for i in range(2):
+        im = tile_dirt_art(30 + i, (138, 108, 73, 255), (112, 86, 58, 255),
+                           (158, 126, 88, 255), (176, 148, 108, 255))
+        save("tile_dirt_%d" % i, im)
+        tiles["dirt%d" % i] = im
+    for i in range(2):
+        im = tile_stone_art(50 + i)
+        save("tile_stone_%d" % i, im)
+        tiles["stone%d" % i] = im
+    for i in range(2):
+        im = tile_grave_art(70 + i)
+        save("tile_grave_%d" % i, im)
+        tiles["grave%d" % i] = im
+    for i in range(2):
+        im = tile_water_art(200 + i, i)
+        save("tile_water_%d" % i, im)
+        tiles["water%d" % i] = im
+    for i in range(2):
+        im = tile_bank_art(220 + i, i)
+        save("tile_bank_%d" % i, im)
+        tiles["bank%d" % i] = im
+
+    # 预览：把所有素材按类别贴到一张大图上，放大 3 倍方便检查
+    scale = 3
+    pad = 8
+    items = [(k, made[k]) for k in made] + [("tile_" + k, v) for k, v in tiles.items()]
+    maxw = 1400
+    x = y = pad
+    row_h = 0
+    placed = []
+    for name, im in items:
+        w = im.width * scale
+        h = im.height * scale
+        if x + w + pad > maxw:
+            x = pad
+            y += row_h + pad
+            row_h = 0
+        placed.append((name, im, x, y))
+        x += w + pad
+        row_h = max(row_h, h)
+    sheet = Image.new("RGBA", (maxw, y + row_h + pad), (36, 40, 46, 255))
+    for name, im, px, py in placed:
+        big = im.resize((im.width * scale, im.height * scale), Image.NEAREST)
+        sheet.alpha_composite(big, (px, py))
+    sheet.save(os.path.join(PREV, "sheet.png"))
+
+    # 每类单独预览
+    groups = {
+        "units": [n for n in made if n.startswith(("zombie", "villager", "soldier", "corpse"))],
+        "buildings": ["townhall", "tower", "barracks", "house", "farm", "graveyard",
+                      "ruin_townhall", "ruin_tower", "ruin_barracks", "ruin_house", "ruin_farm",
+                      "lumber_camp", "quarry", "barricade", "brazier", "ruin_lumber", "ruin_quarry", "ruin_barricade", "ruin_brazier"],
+        "decor": ["tree_big", "tree_small", "bush", "rock", "stump", "bones"],
+        "misc": ["arrow", "acid_a", "acid_b", "flag", "coin", "wood", "hammer", "blood_red", "blood_green", "smoke", "spark"],
+    }
+    for gname, names in groups.items():
+        names = [n for n in names if n in made]
+        sc = 6 if gname == "units" else 4
+        w = max(made[n].width for n in names) * sc + 16
+        h = sum(made[n].height * sc + 8 for n in names) + 8
+        if gname == "units":
+            cols = 4
+            rows = (len(names) + cols - 1) // cols
+            cw = max(made[n].width for n in names) * sc + 12
+            ch = max(made[n].height for n in names) * sc + 12
+            sh = Image.new("RGBA", (cols * cw + 8, rows * ch + 8), (60, 100, 60, 255))
+            for i, n in enumerate(names):
+                im = made[n].resize((made[n].width * sc, made[n].height * sc), Image.NEAREST)
+                sh.alpha_composite(im, (8 + (i % cols) * cw, 8 + (i // cols) * ch))
+            sh.save(os.path.join(PREV, "group_%s.png" % gname))
+        else:
+            targetw = 1100
+            sh = Image.new("RGBA", (targetw, 1400), (60, 100, 60, 255))
+            yy = 8
+            xx = 8
+            rowmax = 0
+            for n in names:
+                im = made[n]
+                big = im.resize((im.width * sc, im.height * sc), Image.NEAREST)
+                if xx + big.width + 8 > targetw:
+                    xx = 8
+                    yy += rowmax + 8
+                    rowmax = 0
+                sh.alpha_composite(big, (xx, yy))
+                xx += big.width + 10
+                rowmax = max(rowmax, big.height)
+            sh = sh.crop((0, 0, targetw, yy + rowmax + 8))
+            sh.save(os.path.join(PREV, "group_%s.png" % gname))
+
+    # 生成启动图标：32x32 像素画，放大 6 倍 = 192
+    ic = make_icon()
+    for d, px in (("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)):
+        ic.resize((px, px), Image.NEAREST).save(os.path.join(ROOT, "res", d, "ic_launcher.png"))
+    ic.resize((192, 192), Image.NEAREST).save(os.path.join(PREV, "icon.png"))
+    print("OK sprites:", len(made), "tiles:", len(tiles))
+
+
+if __name__ == "__main__":
+    main()
