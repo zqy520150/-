@@ -1999,6 +1999,365 @@ def recolor_file(src, dst, mapping):
     return img
 
 
+
+# =====================================================================
+# v0.2 大世界素材：地形瓦片、动物、牧场/猎人小屋/码头/帆船、食物图标、猎人
+# =====================================================================
+
+def _noise_tile(seed, base, dark, light, motif, n_wave=3, wave_col=None):
+    rng = random.Random(seed)
+    img = Image.new("RGBA", (16, 16), base)
+    for y in range(16):
+        for x in range(16):
+            r = rng.random()
+            if r < 0.14: img.putpixel((x, y), dark)
+            elif r < 0.25: img.putpixel((x, y), light)
+    if motif == "water":
+        wc = wave_col or light
+        for _ in range(n_wave):
+            x = rng.randrange(0, 12); y = rng.randrange(1, 15)
+            ln = rng.randint(3, 6)
+            for i in range(ln):
+                if 0 <= x + i < 16:
+                    img.putpixel((x + i, y + (1 if 0 < i < ln - 1 and ln > 4 else 0)), wc)
+    elif motif == "sand":
+        for _ in range(4):
+            x = rng.randrange(1, 14); y = rng.randrange(2, 14)
+            img.putpixel((x, y), (162, 140, 96, 255))
+            img.putpixel((x + 1, y), (232, 214, 166, 255))
+        if rng.random() < 0.5:
+            x = rng.randrange(2, 12); y = rng.randrange(2, 12)
+            img.putpixel((x, y), (150, 146, 136, 255)); img.putpixel((x, y + 1), (108, 104, 96, 255))
+    elif motif == "forest":
+        for _ in range(3):
+            x = rng.randrange(1, 13); y = rng.randrange(2, 14)
+            # 小树/灌木或落叶
+            img.putpixel((x, y), (74, 118, 52, 255)); img.putpixel((x + 1, y), (56, 98, 42, 255))
+            img.putpixel((x, y - 1), (98, 144, 68, 255)); img.putpixel((x + 1, y - 1), (74, 118, 52, 255))
+            img.putpixel((x, y + 1), (64, 46, 32, 255))
+        if rng.random() < 0.5:
+            img.putpixel((rng.randrange(2, 14), rng.randrange(2, 14)), (170, 132, 60, 255))
+    elif motif == "rock":
+        for _ in range(3):
+            x = rng.randrange(1, 12); y = rng.randrange(2, 13)
+            ln = rng.randint(3, 6)
+            for i in range(ln):
+                if 0 <= x + i < 16 and 0 <= y + (i % 2) < 16:
+                    img.putpixel((x + i, y + (i % 2)), dark)
+            img.putpixel((x + 1, y - 1), light); img.putpixel((x + 2, y - 1), light)
+    return img
+
+
+def make_world_tiles():
+    out = {}
+    out["tile_deep_0"] = _noise_tile(301, (23, 54, 86, 255), (18, 44, 72, 255), (34, 72, 108, 255), "water", 2, (48, 92, 128, 255))
+    out["tile_deep_1"] = _noise_tile(302, (23, 54, 86, 255), (18, 44, 72, 255), (34, 72, 108, 255), "water", 2, (48, 92, 128, 255))
+    out["tile_ocean_0"] = _noise_tile(303, (35, 86, 122, 255), (27, 70, 102, 255), (52, 108, 146, 255), "water", 3, (96, 152, 184, 255))
+    out["tile_ocean_1"] = _noise_tile(304, (35, 86, 122, 255), (27, 70, 102, 255), (52, 108, 146, 255), "water", 3, (96, 152, 184, 255))
+    out["tile_shallow_0"] = _noise_tile(305, (64, 152, 170, 255), (50, 128, 146, 255), (92, 182, 196, 255), "water", 3, (196, 234, 238, 255))
+    out["tile_shallow_1"] = _noise_tile(306, (64, 152, 170, 255), (50, 128, 146, 255), (92, 182, 196, 255), "water", 3, (196, 234, 238, 255))
+    out["tile_river_0"] = _noise_tile(307, (72, 160, 184, 255), (52, 128, 152, 255), (104, 190, 206, 255), "water", 4, (186, 232, 238, 255))
+    out["tile_river_1"] = _noise_tile(308, (72, 160, 184, 255), (52, 128, 152, 255), (104, 190, 206, 255), "water", 4, (186, 232, 238, 255))
+    out["tile_beach_0"] = _noise_tile(309, (203, 180, 126, 255), (176, 152, 100, 255), (226, 206, 154, 255), "sand")
+    out["tile_beach_1"] = _noise_tile(310, (203, 180, 126, 255), (176, 152, 100, 255), (226, 206, 154, 255), "sand")
+    out["tile_forest_0"] = _noise_tile(311, (62, 114, 50, 255), (46, 92, 38, 255), (82, 136, 62, 255), "forest")
+    out["tile_forest_1"] = _noise_tile(312, (62, 114, 50, 255), (46, 92, 38, 255), (82, 136, 62, 255), "forest")
+    out["tile_rock_0"] = _noise_tile(313, (138, 141, 136, 255), (104, 108, 104, 255), (170, 174, 166, 255), "rock")
+    out["tile_rock_1"] = _noise_tile(314, (138, 141, 136, 255), (104, 108, 104, 255), (170, 174, 166, 255), "rock")
+    # 木桥
+    for fr in range(2):
+        g = grid_new(16, 16)
+        g_fill(g, 0, 0, 15, 15, 'F')
+        for y in range(0, 16, 4):
+            g_fill(g, 0, y, 15, y, 'G')
+            g_fill(g, 0, y + 1, 15, y + 1, 'E')
+        for x in (2, 13):
+            g_fill(g, x, 0, x + 1, 15, 'G')
+            g_px(g, x, 3 + fr, 'A'); g_px(g, x + 1, 11 - fr, 'A')
+        for x in range(16):
+            if x % 4 == 1:
+                g_px(g, x, 6, 'G')
+        out["tile_bridge_%d" % fr] = g_img(g)
+    return out
+
+
+def make_deer():
+    g = grid_new(24, 20)
+    # 身体
+    g_fill(g, 4, 8, 17, 13, 'E')
+    g_fill(g, 5, 8, 15, 9, 'F')
+    g_fill(g, 6, 13, 16, 14, 'D')
+    # 脖子 + 头（朝右）
+    g_fill(g, 16, 5, 19, 10, 'E')
+    g_fill(g, 18, 4, 22, 8, 'E')
+    g_fill(g, 20, 5, 23, 6, 'E')
+    g_px(g, 22, 7, 'G'); g_px(g, 21, 7, 'o')
+    g_px(g, 20, 5, 'o')
+    # 鹿角
+    for (x0, y0, x1, y1) in [(18, 4, 16, 0), (19, 4, 21, 0), (16, 2, 14, 1), (21, 2, 23, 1), (17, 1, 16, 0)]:
+        g_line(g, x0, y0, x1, y1, 'r')
+    # 四条细腿
+    for x in (5, 9, 14, 17):
+        g_fill(g, x, 14, x + 1, 18, '2')
+        g_px(g, x, 19, 'o')
+    # 尾巴
+    g_fill(g, 2, 8, 3, 9, 'V')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_boar():
+    g = grid_new(22, 16)
+    g_fill(g, 3, 5, 17, 12, 'T')
+    g_fill(g, 4, 5, 15, 6, '2')
+    g_fill(g, 5, 12, 15, 13, 'G')
+    # 头 + 獠牙
+    g_fill(g, 16, 6, 20, 11, 'T')
+    g_fill(g, 20, 8, 22, 10, 'F')
+    g_px(g, 18, 7, 'r'); g_px(g, 19, 7, 'o')
+    g_px(g, 20, 11, 'V'); g_px(g, 21, 10, 'V')
+    g_px(g, 19, 4, '2'); g_px(g, 20, 4, 'G')
+    # 鬃毛
+    for x in range(5, 15, 2):
+        g_px(g, x, 4, '2')
+    # 腿
+    for x in (5, 9, 13, 17):
+        g_fill(g, x, 13, x + 1, 15, 'G')
+    g_fill(g, 1, 6, 2, 7, 'G')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_rabbit():
+    g = grid_new(14, 12)
+    g_fill(g, 2, 6, 8, 10, 'P')
+    g_fill(g, 3, 5, 6, 8, 'E')
+    g_fill(g, 7, 3, 10, 7, 'P')
+    g_fill(g, 8, 0, 9, 3, 'P'); g_fill(g, 10, 1, 11, 3, 'E')
+    g_px(g, 9, 4, 'e'); g_px(g, 10, 5, 'e')
+    g_px(g, 1, 7, 'W')
+    g_fill(g, 6, 11, 9, 11, 'G')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_cow():
+    g = grid_new(24, 18)
+    g_fill(g, 3, 5, 19, 12, 'W')
+    # 黑斑
+    g_fill(g, 5, 6, 8, 9, 'o'); g_fill(g, 12, 8, 15, 11, 'o'); g_fill(g, 16, 5, 18, 7, 'o')
+    g_fill(g, 6, 12, 18, 13, 'P')
+    # 头
+    g_fill(g, 18, 6, 22, 11, 'W')
+    g_fill(g, 20, 9, 23, 11, 'T')
+    g_px(g, 21, 7, 'e'); g_px(g, 19, 4, 'Q'); g_px(g, 22, 4, 'Q')
+    g_fill(g, 20, 12, 21, 13, 'l')
+    # 腿
+    for x in (5, 9, 14, 18):
+        g_fill(g, x, 14, x + 1, 16, 'w')
+        g_fill(g, x, 17, x + 1, 17, 'o')
+    g_fill(g, 1, 6, 2, 9, 'P')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_sheep():
+    g = grid_new(20, 16)
+    # 蓬松羊毛
+    for (x0, y0, x1, y1) in [(3, 4, 15, 10), (4, 2, 13, 5), (2, 6, 5, 9), (14, 5, 16, 9), (5, 10, 13, 11)]:
+        g_fill(g, x0, y0, x1, y1, 'V')
+    g_fill(g, 5, 5, 13, 9, 'W')
+    # 羊头（黑脸）
+    g_fill(g, 15, 5, 18, 9, 'U')
+    g_px(g, 17, 7, 'e')
+    g_px(g, 14, 6, 'P'); g_px(g, 16, 4, 'Q')
+    # 腿
+    for x in (5, 8, 11, 14):
+        g_fill(g, x, 12, x + 1, 14, 'U')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_chicken():
+    g = grid_new(14, 13)
+    g_fill(g, 4, 5, 10, 10, 'W')
+    g_fill(g, 8, 2, 11, 5, 'W')
+    g_px(g, 8, 1, 'l'); g_px(g, 9, 1, 'l'); g_px(g, 10, 2, 'l')
+    g_px(g, 11, 4, 'r'); g_px(g, 12, 4, 'X'); g_px(g, 10, 4, 'e')
+    g_px(g, 3, 7, 'V'); g_px(g, 2, 6, 'V')
+    g_fill(g, 6, 11, 6, 12, 'X'); g_fill(g, 9, 11, 9, 12, 'X')
+    g_px(g, 5, 8, 'P')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_ranch():
+    g = grid_new(30, 24)
+    # 后侧木棚
+    for y in range(2, 8):
+        half = int(2 + (y - 2) * 6 / 5.0)
+        x0 = 14 - half; x1 = 13 + half
+        for x in range(x0, x1 + 1):
+            g[y][x] = 'B' if (x - x0) % 4 != 2 else 'C'
+    g_fill(g, 7, 8, 21, 14, 'E')
+    for x in range(7, 22):
+        if (x - 7) % 3 == 0:
+            g_fill(g, x, 8, x, 14, 'F')
+    g_fill(g, 7, 8, 21, 8, 'G'); g_fill(g, 7, 14, 21, 14, 'G')
+    g_fill(g, 12, 10, 15, 14, 'G'); g_px(g, 13, 11, 'F'); g_px(g, 14, 11, 'F')
+    # 干草堆
+    g_fill(g, 22, 12, 28, 17, 'r')
+    g_fill(g, 23, 10, 27, 12, 'r')
+    for x in range(23, 28):
+        if x % 2: g_fill(g, x, 11, x, 16, 's')
+    g_fill(g, 22, 17, 28, 17, 's')
+    # 围栏
+    for x in range(1, 29):
+        if g[18][x] == '.': g[18][x] = 'F'
+        if g[19][x] == '.': g[19][x] = 'E'
+        if g[20][x] == '.': g[20][x] = 'G'
+    for x in range(2, 30, 5):
+        g_fill(g, x, 15, x, 22, 'F'); g_fill(g, x + 1, 15, x + 1, 22, 'E')
+        g_px(g, x, 22, 'G')
+    for x in range(1, 29, 5):
+        if g[21][x] == '.': g[21][x] = 'F'
+    # 草地与动物点缀
+    for (x, y) in [(6, 17), (11, 21), (18, 16), (24, 21)]:
+        g_fill(g, x, y, x + 1, y + 1, 'r')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_hunter_lodge():
+    g = grid_new(28, 24)
+    # 斜屋顶（毛皮色）
+    for y in range(2, 10):
+        x0 = max(1, 12 - (y - 2)); x1 = min(26, 15 + (y - 2))
+        for x in range(x0, x1 + 1):
+            g[y][x] = 'T' if (x + y) % 4 != 0 else 'G'
+    g_fill(g, 3, 10, 24, 21, 'E')
+    for x in range(3, 25):
+        if (x - 3) % 4 == 0:
+            g_fill(g, x, 10, x, 21, 'F')
+    g_fill(g, 3, 10, 24, 10, 'G'); g_fill(g, 3, 15, 24, 15, 'F'); g_fill(g, 3, 21, 24, 21, 'G')
+    # 门
+    g_fill(g, 11, 14, 15, 21, 'G'); g_px(g, 14, 18, 'r'); g_px(g, 13, 16, 'F')
+    # 鹿角标志
+    g_fill(g, 18, 11, 22, 12, 'D'); g_px(g, 19, 9, 'V'); g_px(g, 21, 9, 'V'); g_px(g, 20, 10, 'V')
+    # 烟囱
+    g_fill(g, 20, 3, 22, 7, 'y'); g_fill(g, 20, 3, 22, 3, 'z')
+    # 靠在墙边的弓
+    g_line(g, 5, 12, 7, 19, 'G'); g_line(g, 7, 12, 5, 19, 'F')
+    g_fill(g, 2, 20, 25, 22, 'F'); g_fill(g, 2, 22, 25, 22, 'G')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_dock():
+    g = grid_new(28, 24)
+    # 岸边木栈桥面向下延伸
+    g_fill(g, 3, 2, 24, 8, 'E')
+    for x in range(3, 25):
+        if (x - 3) % 3 == 0:
+            g_fill(g, x, 2, x, 8, 'F')
+    g_fill(g, 3, 2, 24, 2, 'G')
+    g_fill(g, 3, 8, 24, 8, 'G')
+    for x in range(3, 25, 4):
+        g_fill(g, x, 9, x + 1, 21, 'F')
+        g_fill(g, x, 21, x + 1, 21, 'G')
+    # 栈桥面
+    g_fill(g, 4, 10, 23, 20, 'E')
+    for y in range(10, 21, 3):
+        g_fill(g, 4, y, 23, y, 'F')
+    for x in range(4, 24):
+        g_px(g, x, 11 + (x % 2) * 3, 'F')
+    # 系船柱与绳索
+    g_fill(g, 6, 9, 7, 11, 'G'); g_fill(g, 21, 9, 22, 11, 'G')
+    g_line(g, 7, 10, 12, 13, 'Q'); g_line(g, 22, 10, 18, 13, 'Q')
+    # 木箱
+    g_fill(g, 18, 15, 22, 19, 'F'); g_fill(g, 19, 16, 21, 18, 'E'); g_px(g, 20, 17, 'G')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_ship():
+    g = grid_new(30, 28)
+    # 船帆
+    g_fill(g, 14, 1, 15, 18, 'G')
+    for y in range(3, 17):
+        half = (y - 3) // 2 + 1
+        for x in range(15 - half, 15 + half + 1):
+            g[y][x] = 'W' if (x + y) % 5 != 0 else 'V'
+    g_fill(g, 15, 0, 15, 0, 'r')
+    g_fill(g, 16, 1, 20, 4, 'B')
+    g_fill(g, 16, 1, 20, 2, 'B')
+    # 船身
+    for y in range(18, 25):
+        half = 12 - (y - 18) // 2
+        x0 = 15 - half; x1 = 15 + half
+        for x in range(x0, x1 + 1):
+            g[y][x] = 'F' if y < 21 else 'G'
+        if y == 19 or y == 22:
+            for x in range(x0, x1 + 1):
+                if (x + y) % 3 == 0: g[y][x] = 'E'
+    g_fill(g, 3, 18, 27, 18, 'E')
+    g_fill(g, 4, 19, 26, 19, 'G')
+    # 舷窗与船头
+    for x in (7, 11, 19, 23):
+        g_px(g, x, 21, 'd')
+    g_fill(g, 26, 17, 28, 19, 'F')
+    # 浪花
+    for x in (2, 5, 9, 16, 22, 27):
+        g_px(g, x, 25, 'W'); g_px(g, x + 1, 25, 'W')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_hunter(frame):
+    g = grid_new(14, 20)
+    g_fill(g, 4, 1, 9, 6, 'n')
+    # 皮帽
+    g_fill(g, 3, 1, 10, 2, 'T')
+    g_fill(g, 4, 0, 9, 0, 'G')
+    g_fill(g, 3, 3, 10, 3, 'G')
+    g_px(g, 5, 4, 'e'); g_px(g, 8, 4, 'e')
+    g_px(g, 6, 6, 'p'); g_px(g, 7, 6, 'p')
+    g_fill(g, 5, 7, 8, 7, 'p')
+    g_fill(g, 4, 8, 9, 12, 'Z')
+    g_fill(g, 9, 9, 9, 12, '0')
+    g_fill(g, 4, 13, 9, 13, 'T')
+    g_px(g, 6, 13, 'r'); g_px(g, 7, 13, 'r')
+    # 背上的弓
+    g_line(g, 11, 3, 12, 11, 'F'); g_line(g, 10, 4, 11, 10, 'G')
+    g_line(g, 11, 3, 9, 5, 's'); g_line(g, 12, 11, 9, 9, 's')
+    if frame == 0:
+        g_fill(g, 2, 8, 3, 11, 'Z'); g_fill(g, 2, 12, 3, 12, 'n')
+        g_fill(g, 10, 8, 11, 11, '0'); g_fill(g, 10, 12, 11, 12, 'n')
+        g_fill(g, 4, 14, 5, 18, 'i'); g_fill(g, 8, 14, 9, 18, 'i')
+        g_fill(g, 4, 19, 5, 19, 'k'); g_fill(g, 8, 19, 9, 19, 'k')
+    else:
+        g_fill(g, 2, 9, 3, 11, 'Z'); g_fill(g, 1, 12, 2, 12, 'n')
+        g_fill(g, 10, 8, 11, 10, '0'); g_fill(g, 11, 11, 12, 11, 'n')
+        g_fill(g, 3, 14, 5, 18, 'i'); g_fill(g, 8, 14, 10, 18, 'i')
+        g_fill(g, 3, 19, 5, 19, 'k'); g_fill(g, 8, 19, 10, 19, 'k')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_food():
+    g = grid_new(14, 14)
+    # 烤肉腿
+    g_fill(g, 5, 5, 11, 10, 'l')
+    g_fill(g, 6, 4, 10, 4, 'O')
+    g_fill(g, 7, 6, 10, 8, 'O')
+    g_fill(g, 8, 7, 9, 8, 'r')
+    # 骨头
+    g_line(g, 2, 11, 6, 7, 'W'); g_line(g, 3, 12, 7, 8, 'V')
+    g_px(g, 1, 10, 'W'); g_px(g, 2, 12, 'W'); g_px(g, 1, 12, 'V')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
 def make_variants():
     # 人类：4 种服饰 + 4 种发色/肤色组合（按变体号一致）
     shirt = [((74, 122, 168), (47, 79, 110)),
@@ -2131,6 +2490,25 @@ def main():
     put_img("wood", make_wood())
     for nm, rw, rh, sd in [("ruin_lumber", 46, 18, 21), ("ruin_quarry", 48, 20, 22),
                            ("ruin_barricade", 30, 13, 23), ("ruin_brazier", 26, 14, 24)]:
+        put_img(nm, make_ruin(rw, rh, sd))
+    wt = make_world_tiles()
+    for k, v in wt.items():
+        put_img(k, v)
+    put_img("animal_deer", make_deer())
+    put_img("animal_boar", make_boar())
+    put_img("animal_rabbit", make_rabbit())
+    put_img("animal_cow", make_cow())
+    put_img("animal_sheep", make_sheep())
+    put_img("animal_chicken", make_chicken())
+    put_img("ranch", make_ranch())
+    put_img("hunter_lodge", make_hunter_lodge())
+    put_img("dock", make_dock())
+    put_img("ship", make_ship())
+    put_img("hunter_0_a", make_hunter(0))
+    put_img("hunter_0_b", make_hunter(1))
+    put_img("food", make_food())
+    for nm, rw, rh, sd in [("ruin_ranch", 48, 18, 31), ("ruin_hunter_lodge", 42, 18, 32),
+                           ("ruin_dock", 38, 16, 33)]:
         put_img(nm, make_ruin(rw, rh, sd))
 
     # 地形
