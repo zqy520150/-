@@ -566,6 +566,13 @@ public class GameView extends View {
         if (game.hasRally) {
             drawShadow(c, game.rallyX, game.rallyY, 20f);
             drawSpriteH(c, "flag", game.rallyX, game.rallyY, 44f, 1, pix);
+            textPaint.setTypeface(boldFace);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setTextSize(dp(8.5f));
+            textPaint.setColor(0xFFFFD76A);
+            textPaint.setShadowLayer(dp(1.2f), 0f, dp(1f), 0xCC000000);
+            c.drawText("集结点", sx(game.rallyX), sy(game.rallyY) - 48f * ppu - dp(2f), textPaint);
+            textPaint.clearShadowLayer();
         }
         c.restore();
     }
@@ -975,11 +982,11 @@ public class GameView extends View {
 
     private void drawZombie(Canvas c, Game.Zombie z) {
         float hWorld = Game.Z_SPRITE_H[z.type];
-        int zframe = (z.type == Game.Z_RUNNER)
+        boolean moving = z.vx * z.vx + z.vy * z.vy > 0.01f;
+        int zframe = !moving ? 0 : (z.type == Game.Z_RUNNER)
                 ? ((int) (timeSec * 11f + z.animPhase) & 1)
                 : ((int) (timeSec * 7f + z.animPhase) & 1);
         String name = zombieSpriteName(z, zframe);
-        boolean moving = z.vx * z.vx + z.vy * z.vy > 0.01f;
         float bob = moving ? (float) Math.sin(timeSec * 9f + z.animPhase) * 1.2f : 0f;
         float lunge = z.attackAnim > 0f ? z.facing * z.attackAnim * 26f : 0f;
         drawShadow(c, z.x, z.y, z.type == Game.Z_BRUTE ? 34f : 22f);
@@ -1719,7 +1726,8 @@ public class GameView extends View {
         } else if (obsZombie != null) {
             hasSel = true;
             body = game.zombieSummary(obsZombie);
-            int fr = ((int) (timeSec * 5f)) & 1;
+            boolean moving = obsZombie.vx * obsZombie.vx + obsZombie.vy * obsZombie.vy > 0.01f;
+            int fr = moving ? (((int) (timeSec * 5f)) & 1) : 0;
             portrait = zombieSpriteName(obsZombie, fr);
         } else {
             body = "点击建筑 · 人类 · 僵尸 查看详情\n建筑：作用 / 产量 / 耐久 / 造价\n角色：会弹出立绘，旁边显示物品 / 武器 / 状态\n拖动平移 · 双指缩放";

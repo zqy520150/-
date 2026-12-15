@@ -13,7 +13,7 @@
 - 打包：`bash build.sh <versionName> <versionCode>` → `dist/ZombiesAndEmpire-<ver>.apk`（会改写 AndroidManifest 的版本号）。
 - 发布：`bash publish.sh <versionName> <versionCode> "更新说明"` → 自动打包并创建 GitHub Release、上传 APK。
 - 安装包同时复制到手机：`/sdcard/Download/僵尸与帝国-v<ver>.apk` 和 `/sdcard/Download/DSH-Go/僵尸与帝国-v<ver>.apk`（用户直接点开安装）。
-- 最新已发布：**v0.6.0 / versionCode 11**（单大陆类地球世界、科技树、观察立绘、昼夜天气、竖向山岩）。APK 约 212KB。
+- 最新已发布：**v0.6.1 / versionCode 12**（v0.6 + 僵尸游荡/静止不抽搐/集结点红旗修复）。APK 约 212KB。
 
 ## 测试
 ```bash
@@ -22,7 +22,7 @@ mkdir -p tests/out
 javac -d tests/out src/com/zqy/zombieempire/World.java src/com/zqy/zombieempire/Game.java src/com/zqy/zombieempire/VersionUtil.java tests/GameTest.java
 java -cp tests/out com.zqy.zombieempire.GameTest
 ```
-当前 **179 项全部通过**。`tests/WorldDebug.java`、`tests/WorldRender.java` 可生成世界生成检查图（`tools/preview/world_tiles.png` 等）。
+当前 **180 项全部通过**。`tests/WorldDebug.java`、`tests/WorldRender.java` 可生成世界生成检查图（`tools/preview/world_tiles.png` 等）。
 
 ## 架构
 - 纯 Java 引擎（不依赖 Android，便于测试）：
@@ -37,6 +37,7 @@ java -cp tests/out com.zqy.zombieempire.GameTest
     - **时代**：旧石器→新石器→青铜→铁器，条件 `ERA_POP_REQ`/`ERA_HOUSE_REQ`；`ERA_TOOL_MUL` 提高砍树/采集/战绩。`houseCount()` 计入 HOUSE/LUMBER/QUARRY/RANCH/HUNTER_LODGE。
     - **建造范围**：`zoneRadius() = 95 + 房屋数×12 + 人口×2.5`（上限200）；锚点=存活的市政厅和房屋类建筑。`inBuildZone(x,y)`。
     - **僵尸（v0.4 无波次）**：4 种（行尸/疾行者/巨尸/喷吐者）+ `level` Lv.1–6（每级 +16% 血、+12% 伤害）。没有波次/倒计时；已殖民大陆的僵尸聚落（`nestLevel[portal]`，每约 80 秒 +1 级，≤6）按 `nestSpawnTimer` 一个个慢慢出怪（Lv.2+ 出疾行者、Lv.3+ 巨尸、Lv.4+ 喷吐者；出怪间隔 16s 起随等级缩短到约 4.5s）。同屏上限 64。僵尸只会从已殖民大陆的墓地刷出、只追同大陆目标、不会下海。被咬死的村民 35% 1.6s 后爬起成行尸；感染者不计击杀。**v0.4.2 索敌范围**：每只僵尸有 `homeX/homeY`（出生点=聚落），只在 `ZOMBIE_SIGHT=230` 内索敌、目标离 home 超过 `ZOMBIE_LEASH=320` 或离自己超过 230×1.7 就放弃；没目标时回聚落 55 单位内待着（不再全图追杀村民）。玩家的集结点/新建筑放到聚落附近、或僵尸在殖民地旁生成/感染时才会打起来。
+    - **僵尸游荡（v0.6.1）**：僵尸有 `wanderTimer/wanderX/wanderY`；没目标时在 `homeX/homeY` 周围随机挑 24~112 单位的可达目标点慢慢走（0.34×速度），到点稍停 0.8s 再换点；离聚落超过 `ZOMBIE_LEASH-40` 会回巢；仍然全图拴绳在聚落附近，不会冲向远处殖民地。**v0.6.1 动画修复**：`drawZombie()` 只有 `z.vx/z.vy` 非零（真的在走）才切换两帧行走图，否则固定第 0 帧；`updateHumans()` 也只在坐标真的变化时累加 `animT`，避免站桩/工作/僵尸原地切换帧造成“抽搐”。
     - **士兵（v0.4.2 + v0.5 巡逻）**：哨位 = 玩家点的集结点（同大陆）否则兵营/市政厅；只在哨位 `SOLDIER_SIGHT=250` 内找僵尸、追击不超过 `SOLDIER_LEASH=190`，不再跨图冲向僵尸；僵尸逼近哨位时会就地迎战。**v0.5**：没目标时 `updateSoldierPatrol()` 在哨位周围 40~115 随机巡逻点慢速走动（0.42×速度），不再原地站桩。猎人只自卫（100 内僵尸）+ 打猎（360 内野生动物）。
     - **观察者模式数据（v0.5/v0.6）**：`Game.buildingSummary(Building)`（真实数值：耐久/造价/作用/周期/射程/每分钟伤害/范围/上限/当前计数/重建价/研究点等）、`humanSummary(Human)`（生命/速度/状态/物品与武器护甲/研究产出/归属）、`zombieSummary(Zombie)`。**v0.6 士兵武器/护甲不再写死按时代，而是按科技树**：`soldierGearTier()` 0..4、`soldierWeaponItem()`、`soldierArmorItem()`；贴图由 `GameView.humanSpriteName()` 按 tier 选 `soldier_e0_stone_v*`/`soldier_e0_v*`（木柄矛）/`soldier_e1_v*`（石制长矛）/`soldier_e2_v*`（青铜）/`soldier_e3_v*`（铁甲）。
     - **文明科技树（v0.6）**：常量 `TECH_STONE_BLADE=0…TECH_IRON=8`、`TECH_NAMES/ERA/PREREQ/AUTO_TIME/RESEARCH_COST/DESC`；状态 `techUnlocked[]/techProgress[]/researchPoints`。线性链：尖锐石块(初始)→火种(50s)→木柄长矛(70s)→磨制石器(80s，需时代≥1)→农耕(80s，农田/牧场每次收获+1)→结绳记事(80s，解锁 ACADEMY 建造)→青铜冶炼(12 研究点，需时代2)→文字(10 研究点，研究效率+25%)→铁器冶炼(18 研究点，需时代3)。`updateTech(dt)` 一次推进一项；早期 `AUTO_TIME>0` 靠时间自动领悟，后期消耗研究点。**科研人员**：`H_SCHOLAR=3`，`ACADEMY=12`（轮盘建筑 40 木，每 20s 出 1 名，上限 1/座），学者存活时 `researchPoints += 0.35×研究效率×dt`；各时代名称 `ERA_RESEARCHER_NAMES={"长老","巫祝","史官","学者"}`，研究建筑 `ERA_ACADEMY_NAMES={"长老棚","祭坛","学宫","书院"}`；`researcherName()/academyName()/academyStudyTool()/buildingTypeName()/humanDisplayName()`。观察者面板点左上角科技进度可打开 `drawTechTree()`。
@@ -58,7 +59,7 @@ java -cp tests/out com.zqy.zombieempire.GameTest
 - 所有精灵由 `loadSprites()` 读 `assets/sprites/<name>.png`；**新增素材必须加入 `ALL_SPRITES`**（或 HUMAN_SPRITES）否则运行时拿不到位图。v0.5 新增时代士兵 `soldier_e{0..3}_v{0..3}_{a,b}`；**v0.6 新增** `soldier_e0_stone_v{0..3}_{a,b}`（初始尖锐石块）、`scholar_e{0..3}_{a,b}`（4 个时代科研人员）、`academy`/`ruin_academy`；`tile_rock_0/1` 改为竖向岩壁（顶部亮脊/竖向条纹/底部阴影/裂隙/苔藓），`make_rock_tile(seed)`。
   - 海面波光 `drawWaterShimmer()` 固定在世界 96 单位网格上缓慢明暗（不再按秒随机跳位置）；`World` 生成时 `removeTinyIslands(24)` 清掉 <24 格碎岛，海面小岛 `continent=-1`（不再占用 3/4 越界编号）；`MainActivity` 通过反射设置 `layoutInDisplayCutoutMode`（SHORT_EDGES/ALWAYS）铺满刘海屏；`onApplyWindowInsets()` 变化只更新安全边距并重绘，**不再调用 `layoutWorld()` 重置世界**。
 - `MainActivity.java`：全屏沉浸、`setContentView(GameView)`、1.8s 后静默检查更新、onPause/onResume 通知 view；其余更新逻辑同旧版。
-- `AndroidManifest.xml`：`package="com.zqy.zombieempire"`，minSdk 23、targetSdk 30，`android:screenOrientation="landscape"`，权限 INTERNET / ACCESS_NETWORK_STATE / REQUEST_INSTALL_PACKAGES；label 僵尸与帝国；versionName 当前 `0.6.0` versionCode `11`。
+- `AndroidManifest.xml`：`package="com.zqy.zombieempire"`，minSdk 23、targetSdk 30，`android:screenOrientation="landscape"`，权限 INTERNET / ACCESS_NETWORK_STATE / REQUEST_INSTALL_PACKAGES；label 僵尸与帝国；versionName 当前 `0.6.1` versionCode `12`。
 - 素材：`tools/make_art.py`（全部手写像素矩阵/调色板生成 PNG；包含 4 套人类外观、3 套僵尸肤色变体、时代士兵/初始石片士兵/学者、动物、建筑、地形瓦片、图标等；`make_variants()` 生成 `villager_0..3_a/b`、`soldier_e{0..3}_v{0..3}_a/b`、`soldier_e0_stone_v{0..3}_a/b`）。改素材后 `python3 tools/make_art.py`。`assets/sprites/` 目前 192 张 PNG。
 - 预览图在 `tools/preview/`（不是游戏运行画面，仅调试/预览）。
 
@@ -75,6 +76,7 @@ java -cp tests/out com.zqy.zombieempire.GameTest
 - **v0.4.2**：村民后期不砍树（无寻路卡在走不到的目标上）→ 卡住 1.4s 放弃+黑名单 25s、目标直线可达过滤、种植点就近可达、砍树优先于捡种子；木材偶尔减少 → 修路不再扣木材；士兵不再跨图冲锋（守哨位/集结点）；僵尸不再从任意距离冲向村民（守聚落、回巢）。
 - **v0.5.0**：右下角建造旁新增“观察”（观察者模式）——点建筑看真实数据（作用/耐久/造价/周期/产量/范围），点人类/僵尸看武器/生命/状态/归属；士兵按时代换装（旧石器石矛兽皮→新石器石矛麻布→青铜→铁器）；士兵空闲在哨位附近巡逻不再站桩；岩石地形重画成可辨认岩块；砍树不再满地图留树桩；世界扩成 448×264 格 / 48 块大陆并可继续远征殖民，底图改分块懒生成。
 - **v0.6.0**：世界改回**类地球单大陆**（320×200，四周海+内陆 14 条河，不再平行岛）；**山岩/悬崖竖向且不可行走**；**文明科技树**（早期随时间领悟，青铜/铁器需研究建筑+各时代科研人员：长老/巫祝/史官/学者，研究建筑：长老棚/祭坛/学宫/书院；士兵武器护甲按科技树解锁，旧石器初始只有尖锐石块）；观察者面板点角色弹出**立绘+物品栏**；**昼夜与自然现象**（24 分钟=24 小时、白天/黑夜/黄昏/凌晨、星空/月亮/暖黄阳光、小雨/薄雾/微风 18%、雷暴 4%）；设置新增**公告**。
+- **v0.6.1**：僵尸没目标时在聚落附近**自己游荡**（不再站桩）；僵尸/人类只在移动时切换行走帧（不再原地抽搐）；集结点旗帜改成**红色三角旗 + “集结点”文字**（之前绿色圆环旗容易被误看成第一个士兵发绿光）。
 
 ## 已知问题 / 待改进（未做）
 - 游戏**无存档**：每次启动新世界。可以在 Game/World 上做序列化或 SharedPreferences 存种子+状态。（v0.4.1 已修掉 insets 变化导致的意外重置）
@@ -102,7 +104,8 @@ java -cp tests/out com.zqy.zombieempire.GameTest
 - **v0.4.1**：刘海屏全屏无黑边、清理碎岛、波光稳定、树木尺寸、insets 不重置世界、土路不连墓地、恢复长按六边形轮盘并在轮盘内显示全部 10 种建筑与木材价
 - **v0.4.2**：村民卡死修复（卡住超时/黑名单/直线可达过滤/就近种植点；砍树优先于捡种子）；修路免费不再扣木材；士兵只守哨位；僵尸只守聚落、无目标回巢
 - **v0.5.0**：观察者模式（建筑/人类/僵尸真实数据面板）、时代士兵贴图与武器、士兵巡逻、岩石地形重画、少树桩、448×264 格 48 大陆大沙盒与分块底图
-- **v0.6.0（当前）**：类地球单大陆（320×200+14 河）、山岩竖向不可走、文明科技树（9 节点/研究建筑/各时代科研人员/武器随科技解锁）、观察者立绘+物品栏、昼夜与天气（24 分钟=24 小时/星空/暖黄晨昏/自然现象概率）、设置公告
+- **v0.6.0**：类地球单大陆（320×200+14 河）、山岩竖向不可走、文明科技树（9 节点/研究建筑/各时代科研人员/武器随科技解锁）、观察者立绘+物品栏、昼夜与天气（24 分钟=24 小时/星空/暖黄晨昏/自然现象概率）、设置公告
+- **v0.6.1（当前）**：僵尸在聚落附近游荡、静止不切换行走帧（不抽搐）、集结点红旗+文字标注
 
 ## 新会话快速开场建议
-直接说：“继续做《僵尸与帝国》，先读 `/root/workspace/zombies-empire/HANDOFF.md`，项目在 `/root/workspace/zombies-empire`，token/签名路径见文档。当前 v0.6.0 已发布，下一步按我新需求改。”
+直接说：“继续做《僵尸与帝国》，先读 `/root/workspace/zombies-empire/HANDOFF.md`，项目在 `/root/workspace/zombies-empire`，token/签名路径见文档。当前 v0.6.1 已发布，下一步按我新需求改。”

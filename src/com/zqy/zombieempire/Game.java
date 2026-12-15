@@ -166,6 +166,7 @@ public class Game {
         public float speed, dmg, attackRange, attackInterval, cooldown;
         public float radius, retarget, hitFlash, attackAnim, facing = 1f, animPhase;
         public float vx, vy;
+        public float wanderTimer, wanderX, wanderY;
         public Building targetB;
         public Human targetH;
         public boolean alive = true;
@@ -1596,6 +1597,8 @@ public class Game {
         z.radius = Z_RADIUS[type];
         z.x = x; z.y = y;
         z.homeX = x; z.homeY = y;
+        z.wanderX = x; z.wanderY = y;
+        z.wanderTimer = rng.nextFloat() * 2.5f;
         z.cooldown = rng.nextFloat() * 0.6f;
         z.retarget = rng.nextFloat() * 0.4f;
         z.animPhase = rng.nextFloat() * 6.28f;
@@ -1885,14 +1888,16 @@ public class Game {
         for (int i = 0; i < humans.size(); i++) {
             Human h = humans.get(i);
             if (!h.alive) continue;
-            h.animT += dt;
             if (h.hitFlash > 0f) h.hitFlash -= dt;
             if (h.attackAnim > 0f) h.attackAnim -= dt;
             if (h.cooldown > 0f) h.cooldown -= dt;
+            float ox = h.x, oy = h.y;
             if (h.type == H_SOLDIER) updateSoldier(h, dt);
             else if (h.type == H_HUNTER) updateHunter(h, dt);
             else if (h.type == H_SCHOLAR) updateScholar(h, dt);
             else updateVillager(h, dt);
+            // 只有真的在走时才播放行走两帧动画；站桩/工作时不会原地抽搐
+            if (Math.abs(h.x - ox) > 0.0001f || Math.abs(h.y - oy) > 0.0001f) h.animT += dt;
         }
     }
 
@@ -2610,13 +2615,43 @@ public class Game {
             } else if (z.targetH != null && z.targetH.alive) {
                 moveOrAttackHuman(z, z.targetH, dt, speedMul);
             } else {
-                // 没有目标：回自己的墓地附近待着，不再全图乱走
-                float dx = z.homeX - z.x, dy = z.homeY - z.y;
-                float d = (float) Math.sqrt(dx * dx + dy * dy);
-                if (d > 55f) {
-                    float step = z.speed * 0.55f * speedMul * dt;
-                    moveZombie(z, dx / d * step, dy / d * step);
-                    z.facing = dx < 0 ? -1f : 1f;
+                // 没有目标：在自己的聚落附近慢慢游荡（不再原地站桩/抽搐）
+                float hx = z.homeX, hy = z.homeY;
+                float hdx = z.x - hx, hdy = z.y - hy;
+                float hd = (float) Math.sqrt(hdx * hdx + hdy * hdy);
+                if (hd > ZOMBIE_LEASH - 40f) {
+                    float step = z.speed * 0.5f * speedMul * dt;
+                    moveZombie(z, -hdx / hd * step, -hdy / hd * step);
+                    z.vx = -hdx / hd; z.vy = -hdy / hd;
+                    z.facing = hdx > 0 ? -1f : 1f;
+                    z.wanderTimer = Math.min(z.wanderTimer, 0.6f);
+                } else {
+                    z.wanderTimer -= dt;
+                    if (z.wanderTimer <= 0f) {
+                        z.wanderTimer = 2.6f + rng.nextFloat() * 3.8f;
+                        z.wanderX = hx; z.wanderY = hy;
+                        for (int k = 0; k < 10; k++) {
+                            float ang = rng.nextFloat() * 6.2832f;
+                            float rr = 24f + rng.nextFloat() * 88f;
+                            float wx = hx + (float) Math.cos(ang) * rr;
+                            float wy = hy + (float) Math.sin(ang) * rr * 0.8f;
+                            if (world.continentAt(wx, wy) != z.continent) continue;
+                            if (!world.isWalkable(wx, wy) || world.isOcean(wx, wy)) continue;
+                            if (!walkableLine(z.x, z.y, wx, wy)) continue;
+                            z.wanderX = wx; z.wanderY = wy;
+                            break;
+                        }
+                    }
+                    float dx = z.wanderX - z.x, dy = z.wanderY - z.y;
+                    float d = (float) Math.sqrt(dx * dx + dy * dy);
+                    if (d > 6f) {
+                        float step = Math.min(z.speed * 0.34f * speedMul * dt, d);
+                        moveZombie(z, dx / d * step, dy / d * step);
+                        z.vx = dx / d; z.vy = dy / d;
+                        z.facing = dx < 0 ? -1f : 1f;
+                    } else if (z.wanderTimer > 0.8f) {
+                        z.wanderTimer = 0.8f;
+                    }
                 }
             }
             // 拴绳：被引太远就拉回聚落范围内

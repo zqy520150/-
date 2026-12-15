@@ -574,10 +574,15 @@ public class GameTest {
         check(farX > 0f, "找到远处陆地");
         if (soldier != null && farX > 0f) {
             Game.Zombie farZ = g2.spawnZombieAt(Game.Z_WALKER, farX, farY, 1, 0, 1);
-            for (int i = 0; i < 8 * 20; i++) g2.update(0.05f);
+            float maxMove = 0f;
+            for (int i = 0; i < 8 * 20; i++) {
+                g2.update(0.05f);
+                maxMove = Math.max(maxMove, dist(farZ.x, farZ.y, farX, farY));
+            }
             check(farZ.alive && dist(soldier.x, soldier.y, g2.townHallX, g2.townHallY) < 260f,
                     "士兵不会冲向远处的僵尸");
-            check(dist(farZ.x, farZ.y, farX, farY) < 120f, "远处僵尸只在出生聚落附近待着");
+            check(maxMove > 8f, "僵尸会在出生聚落附近自己游荡（不站桩）");
+            check(dist(farZ.x, farZ.y, farX, farY) < 170f, "僵尸只在出生聚落附近游荡，不冲向殖民地");
             // 4) 但僵尸真的靠近市政厅时，士兵会就地迎战
             Game.Zombie near = g2.spawnZombieAt(Game.Z_WALKER, g2.townHallX + 70f, g2.townHallY + 10f, 1, 0, 1);
             boolean fought = false;
