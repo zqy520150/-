@@ -629,6 +629,112 @@ def make_soldier_era(frame, era):
     g_outline(g, 'o')
     return g_img(g)
 
+def make_soldier_stone(frame):
+    """旧石器最开始（科技树未点木柄长矛）：兽皮衣 + 手里只有一块尖锐石头。"""
+    g = grid_new(16, 20)
+    g_fill(g, 5, 0, 10, 0, 'T')
+    g_fill(g, 4, 1, 11, 3, 'T')
+    g_fill(g, 5, 1, 10, 1, 'E')
+    g_fill(g, 3, 3, 12, 3, 'G')
+    g_fill(g, 5, 4, 10, 6, 'n')
+    g_fill(g, 4, 4, 4, 6, 'T'); g_fill(g, 11, 4, 11, 6, 'T')
+    g_fill(g, 5, 7, 10, 7, 'q')
+    g_px(g, 5, 5, 'e'); g_px(g, 10, 5, 'e')
+    g_fill(g, 4, 8, 11, 13, 'T')
+    g_fill(g, 5, 9, 10, 11, 'E')
+    g_fill(g, 5, 12, 10, 13, 'G')
+    g_fill(g, 4, 13, 11, 13, 'G'); g_fill(g, 7, 13, 8, 13, 'r')
+    # 左臂 + 木盾
+    g_fill(g, 2, 9, 3, 11, 'T'); g_fill(g, 2, 12, 3, 12, 'n')
+    g_fill(g, 0, 10, 1, 14, 'F'); g_fill(g, 1, 9, 1, 14, 'G'); g_px(g, 0, 12, 'y')
+    # 右手举着打制出来的尖锐石块（不是长矛）
+    g_fill(g, 11, 8, 12, 11, 'T'); g_fill(g, 12, 12, 13, 12, 'n')
+    g_fill(g, 14, 7, 14, 10, 'y'); g_px(g, 14, 6, 'A'); g_px(g, 15, 8, 'A'); g_px(g, 14, 11, 'z')
+    if frame == 0:
+        g_fill(g, 4, 14, 6, 18, 'i'); g_fill(g, 9, 14, 11, 18, 'i')
+        g_fill(g, 4, 19, 6, 19, 'k'); g_fill(g, 9, 19, 11, 19, 'k')
+    else:
+        g_fill(g, 3, 14, 5, 18, 'i'); g_fill(g, 9, 14, 12, 18, 'i')
+        g_fill(g, 3, 19, 5, 19, 'k'); g_fill(g, 9, 19, 12, 19, 'k')
+    g_outline(g, 'o')
+    return g_img(g)
+
+def make_scholar(frame, era):
+    """各时代的科研人员（长老/巫祝/史官/学者），长袍与手里研究工具不同。"""
+    g = grid_new(14, 20)
+    robe = [('T', 'G', 'E'), ('R', 'S', 'r'), ('w', 'x', 'r'), ('V', 'W', 's')][era]
+    trim = ['r', 'r', 'r', 's'][era]
+    # 头
+    g_fill(g, 4, 1, 9, 6, 'n')
+    g_fill(g, 4, 1, 9, 2, ['q', 'q', 'q', 'q'][era])
+    if era == 0:
+        g_fill(g, 3, 2, 10, 3, 'G')  # 兽皮兜帽
+        g_fill(g, 5, 6, 8, 7, 'q')   # 长胡子
+    elif era == 1:
+        g_fill(g, 4, 2, 9, 2, trim)  # 头带
+    elif era == 2:
+        g_fill(g, 3, 0, 10, 1, 's'); g_fill(g, 4, 1, 9, 1, 'r')  # 冠
+    else:
+        g_fill(g, 4, 1, 9, 2, 'W'); g_fill(g, 5, 2, 8, 2, trim)  # 布巾
+    g_px(g, 5, 4, 'e'); g_px(g, 8, 4, 'e')
+    g_fill(g, 5, 6, 8, 6, 'p')
+    # 长袍
+    g_fill(g, 3, 8, 10, 17, robe[0])
+    g_fill(g, 8, 9, 10, 16, robe[1])
+    g_fill(g, 3, 8, 10, 8, trim)
+    g_fill(g, 6, 9, 7, 16, robe[1])
+    # 手臂 + 手里研究物品
+    if frame == 0:
+        g_fill(g, 1, 9, 2, 12, robe[0]); g_fill(g, 1, 13, 2, 13, 'n')
+        g_fill(g, 11, 9, 12, 12, robe[1]); g_fill(g, 11, 13, 12, 13, 'n')
+    else:
+        g_fill(g, 1, 10, 2, 12, robe[0]); g_fill(g, 0, 13, 1, 13, 'n')
+        g_fill(g, 11, 9, 12, 11, robe[1]); g_fill(g, 12, 12, 13, 12, 'n')
+    if era == 0:
+        g_fill(g, 12, 11, 12, 13, 'y'); g_px(g, 12, 10, 'A')
+    elif era == 1:
+        g_line(g, 12, 9, 12, 14, 'r'); g_px(g, 11, 11, 's'); g_px(g, 13, 12, 's')
+    elif era == 2:
+        g_fill(g, 12, 10, 12, 14, 'E'); g_fill(g, 11, 11, 13, 11, 'F')
+    else:
+        g_fill(g, 11, 11, 12, 14, 'W'); g_fill(g, 12, 9, 12, 11, 'F'); g_px(g, 12, 15, 'q')
+    if frame == 0:
+        g_fill(g, 4, 18, 4, 19, 'k'); g_fill(g, 8, 18, 8, 19, 'k')
+    else:
+        g_fill(g, 3, 18, 4, 19, 'k'); g_fill(g, 8, 18, 9, 19, 'k')
+    g_outline(g, 'o')
+    return g_img(g)
+
+def make_academy2():
+    """学宫/祭坛/书院（各时代共用建筑外观，石基+木梁+书卷招牌）。"""
+    g = grid_new(34, 30)
+    # 屋顶（红瓦/茅草色）
+    for i in range(11):
+        y = 3 + i
+        x0 = 6 + i * 2
+        x1 = 27 - i * 2
+        if x1 >= x0:
+            g_fill(g, x0, y, x1, y, 'B')
+            g_fill(g, x0 + 1, y, x1 - 1, y, 'C' if i % 2 == 0 else 'B')
+    g_fill(g, 5, 13, 28, 13, 'C')
+    # 墙体
+    g_fill(g, 5, 14, 28, 25, 'D')
+    g_fill(g, 5, 14, 28, 14, 'F')
+    g_fill(g, 5, 14, 5, 25, 'F'); g_fill(g, 28, 14, 28, 25, 'F')
+    g_fill(g, 10, 14, 11, 25, 'E'); g_fill(g, 22, 14, 23, 25, 'E')
+    # 门
+    g_fill(g, 15, 18, 18, 25, 'G'); g_fill(g, 16, 19, 17, 23, 'K')
+    # 窗
+    g_fill(g, 7, 17, 9, 20, 'H'); g_fill(g, 24, 17, 26, 20, 'H')
+    # 书卷招牌
+    g_fill(g, 15, 9, 18, 12, 'V'); g_fill(g, 15, 9, 18, 9, 'F'); g_fill(g, 15, 12, 18, 12, 'F')
+    g_px(g, 16, 10, 'q'); g_px(g, 17, 10, 'q'); g_px(g, 16, 11, 'q'); g_px(g, 17, 11, 'q')
+    # 台基
+    g_fill(g, 3, 25, 30, 26, 'y'); g_fill(g, 2, 26, 31, 27, 'z')
+    g_fill(g, 6, 27, 27, 27, 'y'); g_fill(g, 4, 28, 29, 28, 'z')
+    g_outline(g, 'o')
+    return g_img(g)
+
 
 def make_walker(frame):
     """更硬朗的行尸：方下巴、烂牙、伸出的手臂、分开的破裤腿。"""
@@ -2130,44 +2236,51 @@ def _noise_tile(seed, base, dark, light, motif, n_wave=3, wave_col=None):
 
 
 def make_rock_tile(seed):
-    """可辨认的岩石瓦片：深色石缝 + 带左上高光/右下阴影的岩块 + 裂纹与苔藓，不再像平地。"""
+    """竖着的山岩/悬崖瓦片：顶部亮脊、竖向岩壁条纹、底部阴影与竖裂缝，明显是立起来的高地而不是平地。"""
     rng = random.Random(seed)
-    img = Image.new("RGBA", (16, 16), (54, 58, 62, 255))
-    base = (118, 122, 122, 255)
-    light = (158, 162, 158, 255)
-    hi = (202, 206, 198, 255)
-    mid = (92, 96, 98, 255)
-    dark = (66, 70, 74, 255)
-    moss = (78, 112, 60, 255)
-    blocks = [(0, 0, 8, 7), (8, 0, 8, 9), (0, 8, 7, 8), (7, 9, 9, 7), (6, 5, 5, 5)]
-    for (bx, by, bw, bh) in blocks:
-        bx += rng.randint(-1, 1); by += rng.randint(-1, 1)
-        bw = max(4, bw + rng.randint(-1, 1)); bh = max(4, bh + rng.randint(-1, 1))
-        for y in range(by, by + bh):
-            for x in range(bx, bx + bw):
-                if not (0 <= x < 16 and 0 <= y < 16): continue
-                lx = x - bx; ly = y - by
-                if (lx == 0 or lx == bw - 1) and (ly == 0 or ly == bh - 1): continue
+    img = Image.new("RGBA", (16, 16), (40, 44, 50, 255))
+    base = (108, 114, 120, 255)
+    light = (152, 158, 160, 255)
+    hi = (206, 210, 202, 255)
+    mid = (84, 90, 96, 255)
+    dark = (48, 52, 58, 255)
+    deep = (30, 34, 40, 255)
+    moss = (72, 104, 56, 255)
+    # 每列不等高的山脊，形成参差的顶部轮廓
+    for x in range(16):
+        ridge = 1 + (x * 5 + seed * 3 + rng.randint(0, 1)) % 3
+        crack = (x % 4 == 2) or (rng.random() < 0.12)
+        for y in range(16):
+            if y < ridge:
+                col = deep  # 山脊上方的暗缝（与上一格山脚/阴影衔接）
+            elif y == ridge:
+                col = hi
+            elif y == ridge + 1:
+                col = light
+            else:
                 col = base
-                if ly == 0 or lx == 0: col = light
-                elif lx == bw - 1 or ly == bh - 1: col = mid
-                elif lx == 1 and ly == 1: col = hi
-                elif (lx == 1 and ly == bh - 1) or (ly == 1 and lx == bw - 1): col = dark
-                elif lx == bw - 2 and ly == bh - 2: col = dark
-                if col == base and rng.random() < 0.12: col = light
-                img.putpixel((x, y), col)
-        # 裂纹
-        if rng.random() < 0.85:
-            x = bx + bw // 2; y = by + 1
-            for i in range(max(1, bh - 2)):
-                xx = min(15, max(0, x + (i % 2))); yy = min(15, max(0, y + i))
-                img.putpixel((xx, yy), dark)
-        # 苔藓
-        if rng.random() < 0.6:
-            x = min(15, max(0, bx + bw // 2)); y = min(15, max(0, by + bh - 1))
-            img.putpixel((x, y), moss)
-            if x > 0 and y > 0 and rng.random() < 0.5:
-                img.putpixel((x - 1, y - 1), (96, 134, 74, 255))
+                # 竖向岩壁条纹：一列亮一列暗
+                if x % 4 == 0:
+                    col = light
+                elif x % 4 == 3:
+                    col = mid
+                if crack and y > ridge + 1:
+                    col = dark
+                # 右侧背光 + 底部阴影，强调竖直立面
+                if x >= 12 and y > ridge:
+                    col = mid
+                if x >= 15:
+                    col = dark
+                if y >= 12:
+                    col = mid if y < 15 else dark
+                if y >= 10 and x >= 10:
+                    col = mid if y < 14 else dark
+                # 横向小岩阶
+                if (x + y * 3 + seed) % 11 == 0 and y > ridge + 2:
+                    col = dark
+            img.putpixel((x, y), col)
+        if rng.random() < 0.35:
+            img.putpixel((x, ridge), moss)
     return img
 
 
@@ -2600,6 +2713,14 @@ def make_variants():
             for suf in ("_a", "_b"):
                 recolor_file("soldier_e%d%s" % (era, suf),
                              "soldier_e%d_v%d%s" % (era, v, suf), mp)
+    # 初始尖锐石块士兵（默认旧石器）4 个兽皮色变体
+    for v in range(4):
+        mp = {}
+        if v > 0:
+            mp[hide[0][0]] = hide[v][0]
+            mp[hide[0][1]] = hide[v][1]
+        for suf in ("_a", "_b"):
+            recolor_file("soldier_e0_stone" + suf, "soldier_e0_stone_v%d%s" % (v, suf), mp)
     # 僵尸：3 种肤色/衣服变体（行尸、疾行者、巨尸、喷吐者）
     zskin = [((110, 160, 66), (158, 202, 98), (70, 112, 40)),
              ((128, 158, 102), (168, 198, 142), (86, 112, 64)),
@@ -2660,12 +2781,19 @@ def main():
     for era in range(4):
         put_img("soldier_e%d_a" % era, make_soldier_era(0, era))
         put_img("soldier_e%d_b" % era, make_soldier_era(1, era))
+    put_img("soldier_e0_stone_a", make_soldier_stone(0))
+    put_img("soldier_e0_stone_b", make_soldier_stone(1))
+    for era in range(4):
+        put_img("scholar_e%d_a" % era, make_scholar(0, era))
+        put_img("scholar_e%d_b" % era, make_scholar(1, era))
+    put_img("academy", make_academy2())
     put_img("tower", make_tower2())
     put("barracks", barracks)
     put("house", house)
     put_img("farm", make_farm2())
     put_img("graveyard", make_graveyard2())
-    ruin_specs = [("ruin_townhall", 46, 24, 1), ("ruin_tower", 28, 18, 2), ("ruin_barracks", 38, 20, 3), ("ruin_house", 30, 16, 4), ("ruin_farm", 42, 16, 5)]
+    ruin_specs = [("ruin_townhall", 46, 24, 1), ("ruin_tower", 28, 18, 2), ("ruin_barracks", 38, 20, 3), ("ruin_house", 30, 16, 4), ("ruin_farm", 42, 16, 5),
+                  ("ruin_academy", 34, 20, 9)]
     for nm, rw, rh, sd in ruin_specs:
         put_img(nm, make_ruin(rw, rh, sd))
 

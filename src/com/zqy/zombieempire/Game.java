@@ -12,21 +12,21 @@ public class Game {
     // ================== 建筑 ==================
     public static final int TOWN_HALL = 0, TOWER = 1, BARRACKS = 2, HOUSE = 3, FARM = 4,
             LUMBER_CAMP = 5, QUARRY = 6, BARRICADE = 7, BRAZIER = 8,
-            RANCH = 9, HUNTER_LODGE = 10, DOCK = 11;
-    public static final int BUILDING_TYPES = 12;
+            RANCH = 9, HUNTER_LODGE = 10, DOCK = 11, ACADEMY = 12;
+    public static final int BUILDING_TYPES = 13;
     /** 金币建造已取消：四种基础建筑的价格改为木材（materials） */
-    public static final int[] B_COST = {80, 25, 35, 15, 18, 0, 0, 0, 0, 0, 0, 0};
-    public static final int[] B_MAT_COST = {0, 0, 0, 0, 0, 20, 25, 10, 15, 25, 20, 25};
-    public static final int[] B_CAP = {1, 10, 4, 8, 6, 4, 4, 8, 6, 4, 4, 4};
-    public static final float[] B_RADIUS = {44f, 22f, 32f, 24f, 34f, 28f, 28f, 16f, 16f, 30f, 26f, 26f};
-    public static final float[] B_SPRITE_H = {96f, 84f, 72f, 58f, 56f, 50f, 54f, 34f, 42f, 54f, 48f, 44f};
-    public static final float[] B_SPRITE_W = {96f, 56f, 76f, 60f, 84f, 60f, 64f, 44f, 40f, 68f, 56f, 52f};
-    public static final float[] B_HP = {700f, 170f, 240f, 110f, 95f, 160f, 190f, 150f, 130f, 170f, 150f, 200f};
+    public static final int[] B_COST = {80, 25, 35, 15, 18, 0, 0, 0, 0, 0, 0, 0, 0};
+    public static final int[] B_MAT_COST = {0, 0, 0, 0, 0, 20, 25, 10, 15, 25, 20, 25, 40};
+    public static final int[] B_CAP = {1, 10, 4, 8, 6, 4, 4, 8, 6, 4, 4, 4, 2};
+    public static final float[] B_RADIUS = {44f, 22f, 32f, 24f, 34f, 28f, 28f, 16f, 16f, 30f, 26f, 26f, 30f};
+    public static final float[] B_SPRITE_H = {96f, 84f, 72f, 58f, 56f, 50f, 54f, 34f, 42f, 54f, 48f, 44f, 58f};
+    public static final float[] B_SPRITE_W = {96f, 56f, 76f, 60f, 84f, 60f, 64f, 44f, 40f, 68f, 56f, 52f, 58f};
+    public static final float[] B_HP = {700f, 170f, 240f, 110f, 95f, 160f, 190f, 150f, 130f, 170f, 150f, 200f, 120f};
     public static final String[] B_NAMES = {"市政厅", "箭塔", "兵营", "民居", "农田",
-            "伐木场", "采石场", "拒马", "火盆", "牧场", "猎人小屋", "码头"};
+            "伐木场", "采石场", "拒马", "火盆", "牧场", "猎人小屋", "码头", "学宫"};
     /** 建造模式六边形轮盘里的全部建筑（基础建筑也走轮盘） */
     public static final int[] SPECIAL_TYPES = {HOUSE, FARM, TOWER, BARRACKS, RANCH,
-            HUNTER_LODGE, LUMBER_CAMP, DOCK, BARRICADE, BRAZIER};
+            HUNTER_LODGE, LUMBER_CAMP, DOCK, BARRICADE, BRAZIER, ACADEMY};
     /** 创造模式六边形边长（世界单位，尖顶朝上） */
     public static final float HEX_R = 27f;
     public static final float TREE_GROW_TIME = 26f;
@@ -42,6 +42,37 @@ public class Game {
     public static final float[] ERA_TOOL_MUL = {1.0f, 1.15f, 1.32f, 1.52f};
     public static final int[] ERA_POP_REQ = {0, 10, 14, 20};
     public static final int[] ERA_HOUSE_REQ = {0, 4, 6, 8};
+    // ================== 人类文明科技树 ==================
+    public static final int TECH_STONE_BLADE = 0, TECH_FIRE = 1, TECH_WOOD_SPEAR = 2,
+            TECH_GRIND_STONE = 3, TECH_FARMING = 4, TECH_KNOT = 5,
+            TECH_BRONZE = 6, TECH_WRITING = 7, TECH_IRON = 8;
+    public static final int TECH_COUNT = 9;
+    public static final String[] TECH_NAMES = {
+            "尖锐石块", "火种", "木柄长矛", "磨制石器", "农耕", "结绳记事",
+            "青铜冶炼", "文字", "铁器冶炼"};
+    /** 所属时代（旧石器0/新石器1/青铜2/铁器3） */
+    public static final int[] TECH_ERA = {0, 0, 0, 1, 1, 1, 2, 2, 3};
+    public static final int[] TECH_PREREQ = {-1, 0, 1, 2, 3, 4, 5, 6, 7};
+    /** >0 = 靠时间慢慢领悟（秒）；0 = 需要学宫里的科研人员积累研究点 */
+    public static final float[] TECH_AUTO_TIME = {0f, 50f, 70f, 80f, 80f, 80f, 0f, 0f, 0f};
+    public static final float[] TECH_RESEARCH_COST = {0f, 0f, 0f, 0f, 0f, 0f, 12f, 10f, 18f};
+    public static final String[] TECH_DESC = {
+            "敲击石块做出锋利石片：旧石器时代的唯一武器",
+            "学会保留火种与熟食，部落开始更快发展",
+            "把尖锐石块绑上木柄做成木柄尖石矛",
+            "磨制石器：可以做出真正的石制长矛",
+            "农耕：农田与牧场每次收获 +1 食物",
+            "结绳记事：可以建造学宫/祭坛，产生有学问的人",
+            "青铜冶炼：需要研究者积累研究点，解锁青铜剑甲",
+            "文字：研究效率 +25%",
+            "铁器冶炼：需要研究者积累研究点，解锁铁剑铁甲"};
+    /** 各时代“研究建筑”的叫法 */
+    public static final String[] ERA_ACADEMY_NAMES = {"长老棚", "祭坛", "学宫", "书院"};
+    /** 各时代“科研人员”的叫法（不能只叫科研人员） */
+    public static final String[] ERA_RESEARCHER_NAMES = {"长老", "巫祝", "史官", "学者"};
+    public static final String[] ERA_STUDY_TOOLS = {"刻痕石片", "结绳", "竹简刻刀", "笔墨纸砚"};
+    public static final String[] ERA_SOLDIER_ARMOR = {"兽皮衣", "麻布衣", "青铜甲", "铁甲"};
+    public static final float SCHOLAR_RESEARCH_PER_SEC = 0.35f;
 
     // ================== 僵尸 ==================
     public static final int Z_WALKER = 0, Z_RUNNER = 1, Z_BRUTE = 2, Z_SPITTER = 3;
@@ -58,12 +89,9 @@ public class Game {
     public static final float ZOMBIE_LEASH = 320f;
 
     // ================== 人类 ==================
-    public static final int H_VILLAGER = 0, H_SOLDIER = 1, H_HUNTER = 2;
-    public static final float[] H_SPRITE_H = {32f, 34f, 34f};
-    public static final String[] H_NAMES = {"村民", "士兵", "猎人"};
-    /** 各时代的士兵装备（观察者面板/提示用，和士兵贴图一致） */
-    public static final String[] ERA_SOLDIER_GEAR = {
-            "石矛 · 兽皮衣", "磨制石矛 · 麻布衣", "青铜剑 · 青铜甲", "铁剑 · 铁甲"};
+    public static final int H_VILLAGER = 0, H_SOLDIER = 1, H_HUNTER = 2, H_SCHOLAR = 3;
+    public static final float[] H_SPRITE_H = {32f, 34f, 34f, 32f};
+    public static final String[] H_NAMES = {"村民", "士兵", "猎人", "学者"};
     public static final String[] Z_NAMES = {"行尸", "疾行者", "巨尸", "喷吐者"};
     public static final String[] Z_WEAPONS = {
             "爪牙撕咬（近战）", "利爪扑击（近战）", "巨拳砸击（近战）", "腐蚀酸液（射程 112）"};
@@ -244,6 +272,23 @@ public class Game {
     public int kills, zombiesSpawnedTotal, buildingsLostTotal;
     public boolean hasRally;
     public float rallyX, rallyY;
+    // 科技树
+    public final boolean[] techUnlocked = new boolean[TECH_COUNT];
+    public final float[] techProgress = new float[TECH_COUNT];
+    public float researchPoints;
+    // 时间与天气：现实 24 分钟 = 游戏 24 小时
+    public static final float DAY_LENGTH = 24f * 60f;
+    public static final float START_HOUR = 8f;
+    public static final int PHASE_DAWN = 0, PHASE_DAY = 1, PHASE_DUSK = 2, PHASE_NIGHT = 3;
+    public static final String[] PHASE_NAMES = {"凌晨", "白天", "黄昏", "黑夜"};
+    public static final int WEATHER_NONE = 0, WEATHER_RAIN = 1, WEATHER_FOG = 2,
+            WEATHER_WIND = 3, WEATHER_STORM = 4;
+    public static final String[] WEATHER_NAMES = {"晴朗", "小雨", "薄雾", "微风", "雷暴"};
+    public static final float WEATHER_ORDINARY_CHANCE = 0.18f, WEATHER_DANGER_CHANCE = 0.04f;
+    public int weatherKind = WEATHER_NONE;
+    public float weatherTime;
+    public int weatherDay = -1;
+    public int weatherOrdinaryCount, weatherDangerCount;
     public boolean townHallDestroyed;
     public float townHallX, townHallY;
     public String message = "";
@@ -322,7 +367,9 @@ public class Game {
 
     public int aliveZombies() { int n = 0; for (Zombie z : zombies) if (z.alive) n++; return n; }
     public int countHumans(int type) { int n = 0; for (Human h : humans) if (h.alive && h.type == type) n++; return n; }
-    public int population() { return countHumans(H_VILLAGER) + countHumans(H_SOLDIER) + countHumans(H_HUNTER); }
+    public int population() {
+        return countHumans(H_VILLAGER) + countHumans(H_SOLDIER) + countHumans(H_HUNTER) + countHumans(H_SCHOLAR);
+    }
 
     public int houseCount() {
         int n = 0;
@@ -379,6 +426,169 @@ public class Game {
         return false;
     }
 
+    // ================== 时间 / 自然现象 ==================
+    /** 现实 24 分钟 = 游戏 24 小时（1 游戏小时 = 60 秒现实时间），开局 08:00 */
+    public float hourOfDay() {
+        float t = (START_HOUR * 3600f + gameTime * 60f) % 86400f;
+        if (t < 0f) t += 86400f;
+        return t / 3600f;
+    }
+
+    public int dayPhase() {
+        float h = hourOfDay();
+        if (h >= 4f && h < 7f) return PHASE_DAWN;
+        if (h >= 7f && h < 17f) return PHASE_DAY;
+        if (h >= 17f && h < 20f) return PHASE_DUSK;
+        return PHASE_NIGHT;
+    }
+
+    public String phaseName() { return PHASE_NAMES[dayPhase()]; }
+
+    public String clockText() {
+        float h = hourOfDay();
+        int hh = (int) h;
+        int mm = (int) ((h - hh) * 60f);
+        return String.format("%02d:%02d %s", hh, mm, phaseName());
+    }
+
+    /** 自然现象概率：危险现象 4% 低于普通现象 18%（按每个游戏日 roll 一次） */
+    public static int decideWeather(float roll) {
+        if (roll < 0f) roll = 0f;
+        if (roll < WEATHER_DANGER_CHANCE) return WEATHER_STORM;
+        if (roll < WEATHER_DANGER_CHANCE + WEATHER_ORDINARY_CHANCE) {
+            float r2 = (roll - WEATHER_DANGER_CHANCE) / WEATHER_ORDINARY_CHANCE;
+            if (r2 < 0.34f) return WEATHER_RAIN;
+            if (r2 < 0.67f) return WEATHER_FOG;
+            return WEATHER_WIND;
+        }
+        return WEATHER_NONE;
+    }
+
+    public String weatherName() { return WEATHER_NAMES[weatherKind]; }
+
+    private void updateWeather(float dt) {
+        int day = (int) Math.floor((START_HOUR * 60f + gameTime) / DAY_LENGTH);
+        if (day != weatherDay) {
+            weatherDay = day;
+            int kind = decideWeather(rng.nextFloat());
+            if (kind != WEATHER_NONE) {
+                weatherKind = kind;
+                weatherTime = 40f + rng.nextFloat() * 50f;
+                if (kind == WEATHER_STORM) weatherDangerCount++;
+                else weatherOrdinaryCount++;
+                if (!awaitingMain) say("自然现象：" + WEATHER_NAMES[kind] + "（持续一会儿）");
+            }
+        }
+        if (weatherTime > 0f) {
+            weatherTime -= dt;
+            if (weatherTime <= 0f) { weatherTime = 0f; weatherKind = WEATHER_NONE; }
+        }
+    }
+
+    // ================== 文明科技树 ==================
+    public boolean hasTech(int id) {
+        return id >= 0 && id < TECH_COUNT && techUnlocked[id];
+    }
+
+    public int nextTechId() {
+        for (int id = 0; id < TECH_COUNT; id++) if (!techUnlocked[id]) return id;
+        return -1;
+    }
+
+    public String nextTechText() {
+        int id = nextTechId();
+        if (id < 0) return "科技树已全部领悟";
+        if (era < TECH_ERA[id]) return "下一项「" + TECH_NAMES[id] + "」需进入" + ERA_NAMES[TECH_ERA[id]];
+        if (TECH_AUTO_TIME[id] > 0f) {
+            float p = Math.min(1f, techProgress[id] / TECH_AUTO_TIME[id]);
+            return "领悟中：" + TECH_NAMES[id] + " " + (int) (p * 100) + "%";
+        }
+        return "研究中：" + TECH_NAMES[id] + " " + (int) Math.min(researchPoints, TECH_RESEARCH_COST[id])
+                + "/" + (int) TECH_RESEARCH_COST[id] + " 研究点";
+    }
+
+    private void unlockTech(int id) {
+        if (id < 0 || id >= TECH_COUNT || techUnlocked[id]) return;
+        techUnlocked[id] = true;
+        techProgress[id] = Math.max(techProgress[id], TECH_AUTO_TIME[id]);
+        say("文明领悟了「" + TECH_NAMES[id] + "」：" + TECH_DESC[id]);
+    }
+
+    /** 前期科技靠时间慢慢领悟；后期靠学宫里的科研人员积累研究点 */
+    private void updateTech(float dt) {
+        for (int id = 0; id < TECH_COUNT; id++) {
+            if (techUnlocked[id]) continue;
+            int pre = TECH_PREREQ[id];
+            if (pre >= 0 && !techUnlocked[pre]) break;
+            if (era < TECH_ERA[id]) break;
+            if (TECH_AUTO_TIME[id] > 0f) {
+                techProgress[id] += dt;
+                if (techProgress[id] >= TECH_AUTO_TIME[id]) unlockTech(id);
+            } else if (researchPoints + 0.001f >= TECH_RESEARCH_COST[id]) {
+                researchPoints -= TECH_RESEARCH_COST[id];
+                unlockTech(id);
+            }
+            break; // 一次领悟/研究一项
+        }
+    }
+
+    public float researchRateMul() { return hasTech(TECH_WRITING) ? 1.25f : 1f; }
+
+    /** 士兵装备等级完全跟着科技树走：0 尖石/1 木柄石矛/2 磨制石矛/3 青铜/4 铁器 */
+    public int soldierGearTier() {
+        if (hasTech(TECH_IRON)) return 4;
+        if (hasTech(TECH_BRONZE)) return 3;
+        if (hasTech(TECH_GRIND_STONE)) return 2;
+        if (hasTech(TECH_WOOD_SPEAR)) return 1;
+        return 0;
+    }
+
+    public String soldierWeaponItem() {
+        switch (soldierGearTier()) {
+            case 0: return "尖锐石块（打制石器）";
+            case 1: return "木柄尖石矛";
+            case 2: return "石制长矛";
+            case 3: return "青铜剑";
+            default: return "铁剑";
+        }
+    }
+
+    public String soldierArmorItem() {
+        int t = soldierGearTier();
+        if (t <= 1) return "兽皮衣";
+        if (t == 2) return "麻布衣";
+        if (t == 3) return "青铜甲";
+        return "铁甲";
+    }
+
+    public float techSoldierDamageMul() {
+        float[] m = {0.9f, 1.0f, 1.15f, 1.4f, 1.7f};
+        return m[Math.max(0, Math.min(4, soldierGearTier()))];
+    }
+
+    public String researcherName() {
+        return ERA_RESEARCHER_NAMES[Math.max(0, Math.min(3, era))];
+    }
+
+    public String academyName() {
+        return ERA_ACADEMY_NAMES[Math.max(0, Math.min(3, era))];
+    }
+
+    public String academyStudyTool() {
+        return ERA_STUDY_TOOLS[Math.max(0, Math.min(3, era))];
+    }
+
+    public String humanDisplayName(Human h) {
+        if (h == null) return "";
+        if (h.type == H_SCHOLAR) return researcherName();
+        return (h.type >= 0 && h.type < H_NAMES.length) ? H_NAMES[h.type] : "人类";
+    }
+
+    public String buildingTypeName(int type) {
+        if (type == ACADEMY) return academyName();
+        return (type >= 0 && type < B_NAMES.length) ? B_NAMES[type] : "建筑";
+    }
+
     // ================== 重置/开局 ==================
     public void reset() {
         buildings.clear(); zombies.clear(); humans.clear(); animals.clear(); decor.clear();
@@ -401,6 +611,11 @@ public class Game {
         buildingsLostTotal = 0;
         foodWarnTimer = 0f;
         focusPending = false;
+        for (int i = 0; i < TECH_COUNT; i++) { techUnlocked[i] = false; techProgress[i] = 0f; }
+        techUnlocked[TECH_STONE_BLADE] = true; // 开局只有打制石器的尖锐石块
+        researchPoints = 0f;
+        weatherKind = WEATHER_NONE; weatherTime = 0f; weatherDay = -1;
+        weatherOrdinaryCount = 0; weatherDangerCount = 0;
 
         portalCount = world.portalCount;
         for (int i = 0; i < portalCount && i < portalX.length; i++) {
@@ -566,6 +781,7 @@ public class Game {
         else if (type == BRAZIER) b.actionTimer = 0.25f + rng.nextFloat() * 0.2f;
         else if (type == RANCH) b.actionTimer = 5f + rng.nextFloat() * 3f;
         else if (type == HUNTER_LODGE) b.actionTimer = 4f + rng.nextFloat() * 2f;
+        else if (type == ACADEMY) b.actionTimer = 6f + rng.nextFloat() * 2f;
         buildings.add(b);
         return b;
     }
@@ -762,7 +978,7 @@ public class Game {
             java.util.ArrayList<int[]> cells = world.landCells[ci];
             if (cells == null || cells.isEmpty()) continue;
             int made = 0, tries = 0;
-            while (made < 8 && tries++ < 300) {
+            while (made < 24 && tries++ < 800) {
                 int[] rc = cells.get(rng.nextInt(cells.size()));
                 float x = (rc[0] + 0.5f) * World.TILE + rng.nextFloat() * 12f - 6f;
                 float y = (rc[1] + 0.5f) * World.TILE + rng.nextFloat() * 12f - 6f;
@@ -771,7 +987,7 @@ public class Game {
                 made++;
             }
             made = 0; tries = 0;
-            while (made < 5 && tries++ < 200) {
+            while (made < 10 && tries++ < 300) {
                 float ang = rng.nextFloat() * 6.2832f;
                 float rr = 70f + rng.nextFloat() * 220f;
                 float x = world.siteX[ci] + (float) Math.cos(ang) * rr;
@@ -796,7 +1012,7 @@ public class Game {
             java.util.ArrayList<int[]> cells = world.landCells[ci];
             if (cells == null || cells.isEmpty()) continue;
             int made = 0, tries = 0;
-            while (made < 6 && tries++ < 300) {
+            while (made < 20 && tries++ < 800) {
                 int[] rc = cells.get(rng.nextInt(cells.size()));
                 float x = (rc[0] + 0.5f) * World.TILE, y = (rc[1] + 0.5f) * World.TILE;
                 if (world.isOcean(x, y)) continue;
@@ -915,7 +1131,8 @@ public class Game {
     }
 
     public String specialPlacementError(int type, float x, float y) {
-        if (type < LUMBER_CAMP || type > DOCK) return "这种建筑不能直接建造";
+        if (type < LUMBER_CAMP || type > ACADEMY) return "这种建筑不能直接建造";
+        if (type == ACADEMY && !hasTech(TECH_KNOT)) return "需要先领悟「结绳记事」才能建造" + academyName();
         if (materials + 0.001f < B_MAT_COST[type]) return "木材不足（需要 " + B_MAT_COST[type] + " 木材）";
         if (countBuildings(type) >= B_CAP[type]) return B_NAMES[type] + "已达上限";
         if (type == DOCK) {
@@ -936,6 +1153,7 @@ public class Game {
         if (type == BRAZIER) b.actionTimer = 0.25f;
         if (type == RANCH) b.actionTimer = 6f;
         if (type == HUNTER_LODGE) b.actionTimer = 5f;
+        if (type == ACADEMY) b.actionTimer = 6f;
         return true;
     }
 
@@ -978,7 +1196,7 @@ public class Game {
     public String buildingSummary(Building b) {
         if (b == null) return "";
         StringBuilder sb = new StringBuilder();
-        sb.append(B_NAMES[b.type]).append(b.alive ? "" : "（已被摧毁）").append("\n");
+        sb.append(buildingTypeName(b.type)).append(b.alive ? "" : "（已被摧毁）").append("\n");
         if (b.alive) {
             sb.append("耐久 ").append((int) Math.ceil(b.hp)).append("/").append((int) b.maxHp)
                     .append(" · 造价 ").append(wheelCost(b.type)).append(" 木材").append("\n");
@@ -1015,8 +1233,9 @@ public class Game {
                 break;
             case FARM:
                 sb.append("作用：由村民来收获食物（没有自动产出）\n");
-                sb.append("每次收获 +").append((int) Math.round(4f * toolMul()))
-                        .append(" 食物（").append(ERA_TOOLS[era]).append("）\n");
+                sb.append("每次收获 +").append((int) Math.round(4f * toolMul() + (hasTech(TECH_FARMING) ? 1f : 0f)))
+                        .append(" 食物（").append(ERA_TOOLS[era])
+                        .append(hasTech(TECH_FARMING) ? "+农耕" : "").append("）\n");
                 sb.append("食物不足（<28）时村民会优先来收；平时先砍树\n");
                 sb.append("本身不产食物，需要有村民来干活");
                 break;
@@ -1024,7 +1243,7 @@ public class Game {
                 sb.append("作用：养牲畜并由村民收获食物\n");
                 sb.append("每 12 秒养 1 只家畜 · 本场上限 3 只 · 当前 ")
                         .append(countOwnAnimals(b)).append("/3\n");
-                sb.append("村民每次收获 +").append((int) Math.round(3f * toolMul())).append(" 食物\n");
+                sb.append("村民每次收获 +").append((int) Math.round(3f * toolMul() + (hasTech(TECH_FARMING) ? 1f : 0f))).append(" 食物\n");
                 sb.append("计入房屋数，扩大建造范围");
                 break;
             case LUMBER_CAMP:
@@ -1056,6 +1275,16 @@ public class Game {
                 sb.append("每 0.25 秒造成 ").append(String.format("%.1f", 1.6f * toolMul()))
                         .append(" 伤害 → 约 ").append((int) (1.6f * toolMul() * 4 * 60)).append(" 伤害/分钟\n");
                 sb.append("需要僵尸进入范围才生效");
+                break;
+            case ACADEMY:
+                sb.append("作用：产生").append(researcherName()).append("，为文明研究科技（青铜/铁器需要）\n");
+                sb.append("该建筑在").append(ERA_NAMES[era]).append("称「").append(academyName()).append("」\n");
+                sb.append("每 20 秒产生 1 名").append(researcherName()).append("（本建筑上限 1 名）\n");
+                sb.append("当前研究人员 ").append(ownHumans(b, H_SCHOLAR)).append("/1 · 全图 ")
+                        .append(countHumans(H_SCHOLAR)).append(" 名\n");
+                sb.append("研究点 ").append((int) researchPoints).append(" · 每名每秒 +")
+                        .append(String.format("%.2f", SCHOLAR_RESEARCH_PER_SEC * researchRateMul())).append("\n");
+                sb.append("食物 ").append((int) food).append(" · 学者也要吃饭");
                 break;
             default:
                 sb.append("该建筑暂未启用");
@@ -1091,6 +1320,7 @@ public class Game {
             if (h.target != null && h.target.alive) return "迎战中：" + Z_NAMES[h.target.type] + " Lv." + h.target.level;
             return "巡逻/守备";
         }
+        if (h.type == H_SCHOLAR) return "钻研学问 / 在" + academyName() + "附近思考";
         if (nearestZombie(h.x, h.y, 100f, h.continent) != null) return "自卫迎战";
         if (h.targetAnimal != null && h.targetAnimal.alive) return "狩猎中：" + A_NAMES[h.targetAnimal.type];
         return "巡逻/待命";
@@ -1100,26 +1330,34 @@ public class Game {
     public String humanSummary(Human h) {
         if (h == null) return "";
         StringBuilder sb = new StringBuilder();
-        sb.append(H_NAMES[h.type]).append(" · ").append(h.alive ? "存活" : "已死亡").append("\n");
+        sb.append(humanDisplayName(h)).append(" · ").append(h.alive ? "存活" : "已死亡").append("\n");
         if (h.alive) {
             sb.append("生命 ").append((int) Math.ceil(h.hp)).append("/").append((int) h.maxHp)
                     .append(" · 速度 ").append((int) h.speed).append("\n");
         }
         if (h.type == H_VILLAGER) {
             sb.append("状态：").append(humanStatus(h)).append("\n");
-            sb.append("工具：").append(ERA_TOOLS[era]).append("（干活用，不参战）\n");
+            sb.append("物品：").append(ERA_TOOLS[era]).append("（干活工具，不参战）\n");
             sb.append("归属：").append(h.home != null ? B_NAMES[h.home.type] : "市政厅")
                     .append(" · ").append(continentName(h.continent));
         } else if (h.type == H_SOLDIER) {
             sb.append("状态：").append(humanStatus(h)).append("\n");
-            sb.append("武器：").append(ERA_SOLDIER_GEAR[era]).append("（").append(ERA_NAMES[era]).append("）\n");
-            sb.append("伤害 ").append((int) (h.dmg * toolMul())).append(" · 攻击间隔 ")
-                    .append(String.format("%.2f", h.attackInterval)).append("s\n");
+            sb.append("物品：武器 ").append(soldierWeaponItem()).append(" · 护甲 ").append(soldierArmorItem()).append("\n");
+            sb.append("攻击 ").append((int) (h.dmg * toolMul() * techSoldierDamageMul()))
+                    .append(" · 间隔 ").append(String.format("%.2f", h.attackInterval)).append("s\n");
             sb.append("守备：").append(hasRally ? "玩家集结点" : (h.home != null ? B_NAMES[h.home.type] : "市政厅"))
+                    .append(" · ").append(continentName(h.continent));
+        } else if (h.type == H_SCHOLAR) {
+            sb.append("身份：").append(researcherName()).append("（").append(ERA_NAMES[era]).append("的科研人员）\n");
+            sb.append("状态：").append(humanStatus(h)).append("\n");
+            sb.append("物品：").append(academyStudyTool()).append("\n");
+            sb.append("产出：研究点 +").append(String.format("%.2f", SCHOLAR_RESEARCH_PER_SEC * researchRateMul()))
+                    .append("/秒 · 当前研究点 ").append((int) researchPoints).append("\n");
+            sb.append("归属：").append(h.home != null ? buildingTypeName(h.home.type) : "学宫")
                     .append(" · ").append(continentName(h.continent));
         } else {
             sb.append("状态：").append(humanStatus(h)).append("\n");
-            sb.append("武器：木弓 + 石箭\n");
+            sb.append("物品：武器 木弓 + 石箭\n");
             sb.append("对动物 ").append((int) (h.dmg * toolMul())).append(" · 对僵尸 ")
                     .append((int) (h.dmg * 0.7f * toolMul())).append(" · 间隔 ")
                     .append(String.format("%.2f", h.attackInterval)).append("s\n");
@@ -1383,6 +1621,8 @@ public class Game {
             h.maxHp = 78f * (1f + 0.08f * era); h.dmg = 10f; h.speed = 56f; h.attackInterval = 0.72f; h.radius = 11f;
         } else if (type == H_HUNTER) {
             h.maxHp = 62f * (1f + 0.08f * era); h.dmg = 12f; h.speed = 55f; h.attackInterval = 0.8f; h.radius = 11f;
+        } else if (type == H_SCHOLAR) {
+            h.maxHp = 28f; h.dmg = 0f; h.speed = 26f; h.attackInterval = 1f; h.radius = 9f;
         } else {
             h.maxHp = 26f; h.dmg = 0f; h.speed = 34f; h.attackInterval = 1f; h.radius = 9f;
         }
@@ -1426,6 +1666,7 @@ public class Game {
         gameTime += dt;
         if (messageTime > 0f) messageTime -= dt;
         if (foodWarnTimer > 0f) foodWarnTimer -= dt;
+        updateWeather(dt);
         if (awaitingMain) {
             // 还没放主建筑：只有动物、树和果子随时间变化，不刷僵尸也不消耗食物
             updateTrees(dt);
@@ -1443,6 +1684,11 @@ public class Game {
             say("食物不足：村民会放下砍树先去农田/牧场收获，人口增长与征兵暂停");
         }
         checkEraAdvance();
+        int scholars = countHumans(H_SCHOLAR);
+        if (scholars > 0) {
+            researchPoints += scholars * SCHOLAR_RESEARCH_PER_SEC * researchRateMul() * dt;
+        }
+        updateTech(dt);
 
         updateZombieNests(dt);
         updateBuildings(dt);
@@ -1601,6 +1847,17 @@ public class Game {
                         b.actionTimer = 2f;
                     }
                 }
+            } else if (b.type == ACADEMY) {
+                b.actionTimer -= dt;
+                if (b.actionTimer <= 0f) {
+                    if (ownHumans(b, H_SCHOLAR) < 1) {
+                        spawnHuman(H_SCHOLAR, b, b.x + rng.nextFloat() * 26f - 13f, b.y + 8f + rng.nextFloat() * 8f);
+                        addDust(b.x, b.y - 6f, 2);
+                        b.actionTimer = 20f;
+                    } else {
+                        b.actionTimer = 2f;
+                    }
+                }
             }
         }
     }
@@ -1634,6 +1891,7 @@ public class Game {
             if (h.cooldown > 0f) h.cooldown -= dt;
             if (h.type == H_SOLDIER) updateSoldier(h, dt);
             else if (h.type == H_HUNTER) updateHunter(h, dt);
+            else if (h.type == H_SCHOLAR) updateScholar(h, dt);
             else updateVillager(h, dt);
         }
     }
@@ -1719,7 +1977,7 @@ public class Game {
             } else if (h.cooldown <= 0f) {
                 h.cooldown = h.attackInterval;
                 h.attackAnim = 0.2f;
-                damageZombie(z, h.dmg * toolMul());
+                damageZombie(z, h.dmg * toolMul() * techSoldierDamageMul());
             }
         } else {
             updateSoldierPatrol(h, dt, speedMul, postX, postY);
@@ -1838,6 +2096,35 @@ public class Game {
             }
         } else {
             moveIdleHuman(h, dt, speedMul);
+        }
+    }
+
+    /** 各时代的科研人员（长老/巫祝/史官/学者）：在学宫附近慢慢走动，活着就贡献研究点 */
+    private void updateScholar(Human h, float dt) {
+        float speedMul = humanSpeedMul(h.x, h.y);
+        float cx = h.home != null ? h.home.x : h.homeX;
+        float cy = h.home != null ? h.home.y : h.homeY;
+        h.wanderTimer -= dt;
+        if (h.wanderTimer <= 0f) {
+            h.wanderTimer = 2.6f + rng.nextFloat() * 3.2f;
+            for (int k = 0; k < 6; k++) {
+                float ang = rng.nextFloat() * 6.2832f;
+                float rr = 16f + rng.nextFloat() * 46f;
+                float wx = cx + (float) Math.cos(ang) * rr;
+                float wy = cy + (float) Math.sin(ang) * rr * 0.8f;
+                if (world.continentAt(wx, wy) != h.continent) continue;
+                if (!world.isWalkable(wx, wy) || world.isOcean(wx, wy)) continue;
+                if (!walkableLine(h.x, h.y, wx, wy)) continue;
+                h.wanderX = wx; h.wanderY = wy;
+                break;
+            }
+        }
+        float dx = h.wanderX - h.x, dy = h.wanderY - h.y;
+        float d = (float) Math.sqrt(dx * dx + dy * dy);
+        if (d > 4f) {
+            float step = Math.min(h.speed * speedMul * dt, d);
+            if (d > 0.001f) moveHuman(h, dx / d * step, dy / d * step);
+            if (Math.abs(dx) > 0.5f) h.facing = dx < 0 ? -1f : 1f;
         }
     }
 
@@ -1990,7 +2277,8 @@ public class Game {
                 if (b == null || !b.alive) { h.jobState = 0; break; }
                 h.workTimer -= dt;
                 if (h.workTimer <= 0f) {
-                    float gain = (b.type == RANCH ? 3f : 4f) * toolMul();
+                    float gain = (b.type == RANCH ? 3f : 4f) * toolMul()
+                            + (hasTech(TECH_FARMING) ? 1f : 0f);
                     food += gain;
                     if (food > 99999f) food = 99999f;
                     FloatText ft = new FloatText();

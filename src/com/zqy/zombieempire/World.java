@@ -10,14 +10,13 @@ import java.util.Random;
  */
 public class World {
     public static final float TILE = 24f;
-    public static final int COLS = 448, ROWS = 264;
+    public static final int COLS = 320, ROWS = 200;
     public static final float WIDTH = COLS * TILE, HEIGHT = ROWS * TILE;
 
     public static final byte DEEP = 0, OCEAN = 1, SHALLOW = 2, RIVER = 3, BEACH = 4,
             GRASS = 5, FOREST = 6, ROCK = 7, GRAVE = 8, BRIDGE = 9;
-    /** 大沙盒世界：48 块大陆（8×6 网格程序化生成），不再只有 3 块 */
-    public static final int CONTINENTS = 48;
-    public static final int CONT_GRID_X = 8, CONT_GRID_Y = 6;
+    /** 类地球的单块大陆世界：一整块大陆被海洋包围，内陆有河流；不再复制一堆平行岛 */
+    public static final int CONTINENTS = 1;
 
     public final int cols = COLS, rows = ROWS;
     public final float width = WIDTH, height = HEIGHT;
@@ -103,17 +102,16 @@ public class World {
                 && isBuildable(x - d, y + d) && isBuildable(x + d, y + d);
     }
 
-    /** 陆地单位能否踏入：海洋不可，其余（含河、浅滩、岩石）可，只是减速 */
+    /** 陆地单位能否踏入：海洋和山岩/悬崖不可（岩石是竖着的障碍，不再是平地），河流/森林可只是减速 */
     public boolean isWalkable(float x, float y) {
         byte t = terrainAt(x, y);
-        return t != DEEP && t != OCEAN && t != SHALLOW;
+        return t != DEEP && t != OCEAN && t != SHALLOW && t != ROCK;
     }
 
     /** 地形对陆地单位的速度倍率 */
     public float landSpeedFactor(float x, float y) {
         switch (terrainAt(x, y)) {
             case FOREST: return 0.85f;
-            case ROCK: return 0.62f;
             case RIVER: return 0.55f;
             case BEACH: return 0.95f;
             default: return 1f;
@@ -175,23 +173,21 @@ public class World {
     // ================== 生成 ==================
     private void generate() {
         Random rng = new Random(seed ^ 0x5DEECE66DL);
-        // 48 块大陆按 8×6 网格生成，每块 = 主椭圆 + 一个小陆块（海岸更自然）
-        float[] cx = new float[CONTINENTS], cy = new float[CONTINENTS];
-        float[] rx = new float[CONTINENTS], ry = new float[CONTINENTS];
-        float[] lx = new float[CONTINENTS], ly = new float[CONTINENTS];
-        float[] lrx = new float[CONTINENTS], lry = new float[CONTINENTS];
-        float cellW = COLS / (float) CONT_GRID_X, cellH = ROWS / (float) CONT_GRID_Y;
-        for (int i = 0; i < CONTINENTS; i++) {
-            int gx = i % CONT_GRID_X, gy = i / CONT_GRID_X;
-            cx[i] = (gx + 0.5f) * cellW + (rng.nextFloat() * 2f - 1f) * 2.2f;
-            cy[i] = (gy + 0.5f) * cellH + (rng.nextFloat() * 2f - 1f) * 1.8f;
-            rx[i] = 15.5f + rng.nextFloat() * 3.5f;
-            ry[i] = 9.5f + rng.nextFloat() * 2.5f;
-            double ang = rng.nextFloat() * 6.2832f;
-            lx[i] = cx[i] + (float) Math.cos(ang) * rx[i] * 0.62f;
-            ly[i] = cy[i] + (float) Math.sin(ang) * ry[i] * 0.62f;
-            lrx[i] = rx[i] * 0.56f;
-            lry[i] = ry[i] * 0.58f;
+        // 一整块类地球大陆（主陆块 + 几个半岛），四周是海洋；内陆发源多条河流
+        float[][] shapes = {
+                {COLS * 0.50f, ROWS * 0.50f, COLS * 0.33f, ROWS * 0.31f},
+                {COLS * 0.28f, ROWS * 0.40f, COLS * 0.14f, ROWS * 0.15f},
+                {COLS * 0.72f, ROWS * 0.55f, COLS * 0.15f, ROWS * 0.16f},
+                {COLS * 0.53f, ROWS * 0.77f, COLS * 0.17f, ROWS * 0.13f},
+                {COLS * 0.37f, ROWS * 0.72f, COLS * 0.11f, ROWS * 0.12f},
+                {COLS * 0.79f, ROWS * 0.33f, COLS * 0.09f, ROWS * 0.10f},
+                {COLS * 0.21f, ROWS * 0.63f, COLS * 0.09f, ROWS * 0.10f},
+        };
+        for (int i = 0; i < shapes.length; i++) {
+            shapes[i][0] += rng.nextFloat() * 2f - 1f;
+            shapes[i][1] += rng.nextFloat() * 2f - 1f;
+            shapes[i][2] += rng.nextFloat() * 1.2f - 0.6f;
+            shapes[i][3] += rng.nextFloat() * 1.2f - 0.6f;
         }
         float[] value = new float[COLS * ROWS];
         byte[] contId = new byte[COLS * ROWS];
@@ -200,24 +196,15 @@ public class World {
         for (int r = 0; r < ROWS; r++) {
             for (int c = 0; c < COLS; c++) {
                 float x = c + 0.5f, y = r + 0.5f;
-                float warpX = (fbm(x * 0.05f, y * 0.05f, 3, s1 + 5) - 0.5f) * 5.5f;
-                float warpY = (fbm(x * 0.05f + 13.7f, y * 0.05f + 4.2f, 3, s1 + 9) - 0.5f) * 5.5f;
+                float warpX = (fbm(x * 0.05f, y * 0.05f, 3, s1 + 5) - 0.5f) * 10f;
+                float warpY = (fbm(x * 0.05f + 13.7f, y * 0.05f + 4.2f, 3, s1 + 9) - 0.5f) * 10f;
                 float best = -9f;
                 int bi = -1;
-                int gx0 = Math.max(0, c / (int) cellW - 1), gx1 = Math.min(CONT_GRID_X - 1, c / (int) cellW + 1);
-                int gy0 = Math.max(0, r / (int) cellH - 1), gy1 = Math.min(CONT_GRID_Y - 1, r / (int) cellH + 1);
-                for (int gy = gy0; gy <= gy1; gy++) {
-                    for (int gx = gx0; gx <= gx1; gx++) {
-                        int i = gy * CONT_GRID_X + gx;
-                        float dx = (x + warpX - cx[i]) / rx[i];
-                        float dy = (y + warpY - cy[i]) / ry[i];
-                        float v = 1f - (dx * dx + dy * dy);
-                        float dx2 = (x + warpX - lx[i]) / lrx[i];
-                        float dy2 = (y + warpY - ly[i]) / lry[i];
-                        float v2 = 1f - (dx2 * dx2 + dy2 * dy2);
-                        if (v2 > v) v = v2;
-                        if (v > best) { best = v; bi = i; }
-                    }
+                for (int i = 0; i < shapes.length; i++) {
+                    float dx = (x + warpX - shapes[i][0]) / shapes[i][2];
+                    float dy = (y + warpY - shapes[i][1]) / shapes[i][3];
+                    float v = 1f - (dx * dx + dy * dy);
+                    if (v > best) { best = v; bi = 0; }
                 }
                 // 大陆尺度与海岸小尺度噪声
                 float n1 = (fbm(x * 0.09f + 3f, y * 0.09f + 8f, 3, s1 + 31) - 0.5f) * 0.9f;
@@ -403,7 +390,7 @@ public class World {
         for (int ci = 0; ci < CONTINENTS; ci++) {
             ArrayList<int[]> cells = landCells[ci];
             if (cells == null || cells.isEmpty()) continue;
-            int riverN = (ci % 4 == 0) ? 3 : 2;
+            int riverN = CONTINENTS == 1 ? 14 : ((ci % 4 == 0) ? 3 : 2);
             for (int n = 0; n < riverN; n++) {
                 // 收集适合做源头的内陆高处
                 ArrayList<int[]> cands = new ArrayList<int[]>();

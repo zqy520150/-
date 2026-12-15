@@ -24,6 +24,7 @@ public class GameTest {
         waveNestTests();
         aiRangeTests();
         observerInfoTests();
+        techTimeEnvTests();
         animalTests();
         expeditionTests();
         eraTests();
@@ -164,8 +165,8 @@ public class GameTest {
         check(noShoal, "海上没有孤立浅海斑块");
         check(noTinyIsland, "海上没有 24 格以下的零散碎岛");
         check(continentOk, "小岛不再占用越界的大陆编号");
-        check(portalCountOk, "每块大陆都有 2 个僵尸聚落（共 " + (World.CONTINENTS * 2) + " 个）");
-        check(World.CONTINENTS > 3, "沙盒世界不再局限于 3 块大陆（" + World.CONTINENTS + " 块大陆）");
+        check(portalCountOk, "大陆上有 2 个僵尸聚落（共 " + (World.CONTINENTS * 2) + " 个）");
+        check(World.CONTINENTS == 1, "类地球单大陆世界：一块大陆 + 外海，不再复制平行岛");
     }
 
     static void startTests() {
@@ -624,19 +625,14 @@ public class GameTest {
         check(sd != null, "有士兵");
         if (sd != null) {
             String ss = g.humanSummary(sd);
-            check(ss.contains("士兵") && ss.contains("武器") && ss.contains(Game.ERA_SOLDIER_GEAR[g.era])
-                    && ss.contains("巡逻"), "旧石器时代士兵面板显示石器装备和巡逻状态");
+            check(ss.contains("士兵") && ss.contains("武器") && ss.contains("尖锐石块")
+                    && ss.contains("巡逻") && !ss.contains("石制长矛") && !ss.contains("铁剑"),
+                    "旧石器初始士兵面板只有尖锐石块，不显示未解锁的石制长矛/铁剑");
         }
-        check(!Game.ERA_SOLDIER_GEAR[0].contains("铁") && !Game.ERA_SOLDIER_GEAR[0].contains("青铜"),
-                "旧石器时代士兵不再穿铁器/青铜器");
         Game.Zombie z = g.spawnZombieAt(Game.Z_SPITTER, g.townHallX + 500f, g.townHallY, 1, 0, 3);
         String zs = g.zombieSummary(z);
         check(zs.contains("喷吐者") && zs.contains("Lv.3") && zs.contains("酸液") && zs.contains("状态"),
                 "僵尸面板有等级/武器/状态");
-        if (sd != null) {
-            g.era = 3;
-            check(g.humanSummary(sd).contains(Game.ERA_SOLDIER_GEAR[3]), "时代升级后面板装备同步变化");
-        }
         // 士兵闲时在哨位附近巡逻，不站桩
         Game g2 = started(12345L);
         Game.Human sol = null;
@@ -652,6 +648,101 @@ public class GameTest {
         int stumps = 0;
         for (Game.Decor d : g2.decor) if (d.type == Game.D_STUMP) stumps++;
         check(stumps == 0, "开局不再满地木桩");
+    }
+
+    static void techTimeEnvTests() {
+        section("文明科技树 / 昼夜 / 天气 / 山岩不可走");
+        Game g = started(12345L);
+        g.food = 10000f;
+        check(g.hasTech(Game.TECH_STONE_BLADE) && !g.hasTech(Game.TECH_WOOD_SPEAR),
+                "开局只有尖锐石块，木柄长矛还没点到");
+        check(g.soldierGearTier() == 0 && g.soldierWeaponItem().contains("尖锐石块")
+                && g.soldierArmorItem().contains("兽皮"), "初始士兵武器/护甲是研究前的石器兽皮");
+        for (int i = 0; i < 55 * 20; i++) g.update(0.05f);
+        check(g.hasTech(Game.TECH_FIRE), "55 秒后随时间领悟火种（早期不需要研发者）");
+        check(!g.hasTech(Game.TECH_WOOD_SPEAR), "55 秒时还没点到木柄长矛");
+        for (int i = 0; i < 75 * 20; i++) g.update(0.05f);
+        check(g.hasTech(Game.TECH_WOOD_SPEAR), "约 130 秒后领悟木柄长矛");
+        check(g.soldierGearTier() == 1 && g.soldierWeaponItem().contains("木柄"), "士兵武器变为木柄尖石矛");
+        check(!g.hasTech(Game.TECH_GRIND_STONE), "旧石器时代不会提前领悟新石器的磨制石器");
+        g.era = 1;
+        for (int i = 0; i < 85 * 20; i++) g.update(0.05f);
+        check(g.hasTech(Game.TECH_GRIND_STONE), "进入新石器时代后领悟磨制石器");
+        check(g.soldierGearTier() == 2 && g.soldierWeaponItem().contains("石制长矛"),
+                "科技树点到磨制石器后士兵才拿石制长矛");
+        check(g.specialPlacementError(Game.ACADEMY, 0f, 0f) != null
+                && g.specialPlacementError(Game.ACADEMY, 0f, 0f).contains("结绳记事"),
+                "还没领悟结绳记事不能建研究建筑");
+        g.techProgress[Game.TECH_FARMING] = Game.TECH_AUTO_TIME[Game.TECH_FARMING] - 0.02f;
+        g.update(0.05f);
+        g.update(0.05f);
+        check(g.hasTech(Game.TECH_FARMING), "领悟农耕");
+        g.techProgress[Game.TECH_KNOT] = Game.TECH_AUTO_TIME[Game.TECH_KNOT] - 0.02f;
+        g.update(0.05f);
+        check(g.hasTech(Game.TECH_KNOT), "领悟结绳记事");
+        check(g.buildingTypeName(Game.ACADEMY).equals(Game.ERA_ACADEMY_NAMES[1]),
+                "新石器时代研究建筑叫祭坛");
+        g.era = 2;
+        check(g.researcherName().equals("史官"), "青铜时代科研人员叫史官");
+        g.materials = 999f; g.decor.clear();
+        float[] spot = findSpecialSpot(g, Game.ACADEMY);
+        check(spot != null, "能找到学宫建筑位置");
+        if (spot != null) {
+            check(g.tryPlaceSpecial(Game.ACADEMY, spot[0], spot[1]), "建成学宫/祭坛/书院");
+            for (int i = 0; i < 25 * 20; i++) g.update(0.05f);
+            check(g.countHumans(Game.H_SCHOLAR) == 1, "研究建筑产生 1 名科研人员");
+            Game.Human scholar = null;
+            for (Game.Human h : g.humans) if (h.type == Game.H_SCHOLAR) { scholar = h; break; }
+            check(scholar != null && g.humanDisplayName(scholar).equals("史官"),
+                    "青铜时代研究者显示为史官");
+            check(scholar != null && g.humanSummary(scholar).contains("物品")
+                    && g.humanSummary(scholar).contains("研究点"), "研究者面板有物品与研究产出");
+            check(g.researchPoints > 0f, "史官会积累研究点");
+            g.researchPoints = 100f;
+            g.update(0.1f);
+            check(g.hasTech(Game.TECH_BRONZE), "研究点解锁青铜冶炼");
+            check(g.soldierGearTier() == 3 && g.soldierWeaponItem().contains("青铜剑"),
+                    "青铜冶炼后士兵换青铜剑甲");
+            g.update(0.1f);
+            check(g.hasTech(Game.TECH_WRITING), "接着解锁文字");
+            g.era = 3;
+            g.update(0.1f);
+            check(g.hasTech(Game.TECH_IRON) && g.soldierGearTier() == 4
+                    && g.soldierWeaponItem().contains("铁剑"), "铁器时代才解锁铁剑铁甲");
+            check(g.researcherName().equals("学者") && g.buildingTypeName(Game.ACADEMY).equals("书院"),
+                    "铁器时代研究者叫学者、研究建筑叫书院");
+        }
+        // 时间：24 分钟 = 24 小时
+        Game t = fresh(12345L);
+        check(Math.abs(Game.DAY_LENGTH - 1440f) < 0.01f, "每 24 分钟一个 24 小时轮回");
+        check(Math.abs(t.hourOfDay() - 8f) < 0.01f && t.dayPhase() == Game.PHASE_DAY, "开局 08:00 是白天");
+        t.gameTime = 240f;
+        check(Math.abs(t.hourOfDay() - 12f) < 0.01f && t.dayPhase() == Game.PHASE_DAY, "12:00 白天");
+        t.gameTime = 600f;
+        check(Math.abs(t.hourOfDay() - 18f) < 0.01f && t.dayPhase() == Game.PHASE_DUSK, "18:00 黄昏");
+        t.gameTime = 1260f;
+        check(Math.abs(t.hourOfDay() - 5f) < 0.01f && t.dayPhase() == Game.PHASE_DAWN, "05:00 凌晨");
+        t.gameTime = 1000f;
+        check(t.dayPhase() == Game.PHASE_NIGHT, "深夜是黑夜");
+        check(Game.WEATHER_DANGER_CHANCE < Game.WEATHER_ORDINARY_CHANCE, "危险自然现象概率比普通现象小");
+        check(Game.decideWeather(0.01f) == Game.WEATHER_STORM, "低概率出现危险雷暴");
+        check(Game.decideWeather(0.10f) == Game.WEATHER_RAIN, "普通自然现象如小雨");
+        check(Game.decideWeather(0.30f) == Game.WEATHER_NONE, "大多数日子没有自然现象");
+        check(Game.decideWeather(0.041f) != Game.WEATHER_STORM
+                && Game.decideWeather(0.219f) != Game.WEATHER_NONE
+                && Game.decideWeather(0.221f) == Game.WEATHER_NONE, "天气阈值正确（4% 危险 / 18% 普通）");
+        // 山岩/悬崖不可行走
+        boolean foundRock = false, rockBlocked = true;
+        for (int r = 1; r < t.world.rows - 1 && !foundRock; r++) {
+            for (int c = 1; c < t.world.cols - 1; c++) {
+                if (t.world.terrainCell(c, r) != World.ROCK) continue;
+                float x = (c + 0.5f) * World.TILE, y = (r + 0.5f) * World.TILE;
+                foundRock = true;
+                if (t.world.isWalkable(x, y)) rockBlocked = false;
+                break;
+            }
+        }
+        check(foundRock && rockBlocked, "山岩/悬崖是竖着的障碍，生物不能在上面走");
     }
 
     static void animalTests() {
@@ -705,7 +796,7 @@ public class GameTest {
     }
 
     static void expeditionTests() {
-        section("航海远征");
+        section("单大陆世界：码头与远征");
         Game g = started(12345L);
         check(g.expeditionError() != null && g.expeditionError().contains("码头"), "没码头不能远征");
         g.decor.clear();
@@ -714,35 +805,11 @@ public class GameTest {
         check(dock != null, "找到海边码头位置");
         if (dock == null) return;
         check(g.tryPlaceSpecial(Game.DOCK, dock[0], dock[1]), "建成码头");
-        check(g.expeditionError() == null, "资源足够可以远征");
-        check(g.startExpedition(), "发起远征");
-        check(g.ships.size() == 1, "远征船出发");
-        check(g.materials < 999f && g.food < 999f, "远征消耗木材和食物");
-        boolean arrived = false;
-        for (int i = 0; i < 80 * 20 && !arrived; i++) {
-            g.update(0.05f);
-            for (int ci = 1; ci < g.colonies.size(); ci++) {
-                if (g.colonies.get(ci).founded) { arrived = true; break; }
-            }
-        }
-        check(arrived, "远征船抵达新大陆并建立殖民地");
-        int founded = 0;
-        for (Game.Colony c : g.colonies) {
-            if (c.founded) {
-                founded++;
-                if (c.continent != 0) {
-                    int onCont = 0;
-                    for (Game.Building b : g.buildings) if (b.alive && b.continent == c.continent) onCont++;
-                    check(onCont == 1, "新殖民地初始只有一座市政厅，其余慢慢发展");
-                    boolean farPortal = true;
-                    for (int i = 0; i < g.portalCount; i++) {
-                        if (g.portalContinent[i] == c.continent && dist(g.portalX[i], g.portalY[i], c.x, c.y) < 350f) farPortal = false;
-                    }
-                    check(farPortal, "新殖民地附近的僵尸聚落也被挪远");
-                }
-            }
-        }
-        check(founded >= 2, "成功建立第二块殖民地");
+        float m0 = g.materials, f0 = g.food;
+        check(g.uncolonizedContinents() == 0, "单大陆世界没有需要远征的平行大陆");
+        check(!g.startExpedition() && g.expeditionError() != null && g.expeditionError().contains("所有大陆"),
+                "单大陆没有可远征目标，不会发起远航");
+        check(g.materials == m0 && g.food == f0, "失败的远征不扣资源");
     }
 
     static void eraTests() {
