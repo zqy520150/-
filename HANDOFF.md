@@ -13,7 +13,7 @@
 - 打包：`bash build.sh <versionName> <versionCode>` → `dist/ZombiesAndEmpire-<ver>.apk`（会改写 AndroidManifest 的版本号）。
 - 发布：`bash publish.sh <versionName> <versionCode> "更新说明"` → 自动打包并创建 GitHub Release、上传 APK。
 - 安装包同时复制到手机：`/sdcard/Download/僵尸与帝国-v<ver>.apk` 和 `/sdcard/Download/DSH-Go/僵尸与帝国-v<ver>.apk`（用户直接点开安装）。
-- 最新已发布：**v0.3.0 / versionCode 6**（横屏极简版）。APK 155KB 左右。
+- 最新已发布：**v0.4.1 / versionCode 8**（横屏极简 + 删除波次/底部建造卡）。APK 158KB 左右。
 
 ## 测试
 ```bash
@@ -22,7 +22,7 @@ mkdir -p tests/out
 javac -d tests/out src/com/zqy/zombieempire/World.java src/com/zqy/zombieempire/Game.java src/com/zqy/zombieempire/VersionUtil.java tests/GameTest.java
 java -cp tests/out com.zqy.zombieempire.GameTest
 ```
-当前 **118 项全部通过**。`tests/WorldDebug.java`、`tests/WorldRender.java` 可生成世界生成检查图（`tools/preview/world_tiles.png` 等）。
+当前 **127 项全部通过**。`tests/WorldDebug.java`、`tests/WorldRender.java` 可生成世界生成检查图（`tools/preview/world_tiles.png` 等）。
 
 ## 架构
 - 纯 Java 引擎（不依赖 Android，便于测试）：
@@ -31,30 +31,31 @@ java -cp tests/out com.zqy.zombieempire.GameTest
     - **开局**：`awaitingMain=true`，木材 0、食物 30、无任何建筑/人类；玩家必须先调 `tryPlaceMain(x,y)` 免费放主建筑（故土大陆草地/森林），之后出现 3 村民+1 士兵，`nextWaveIn=30`；此前不刷僵尸、不消耗食物。
     - **资源**：只有木材 `materials` 和食物 `food`，没有金币、没有每秒被动收入。所有建筑价格在 `B_COST`（基础建筑草木）与 `B_MAT_COST`（特殊建筑）；`materials` 唯一来源是村民砍树（`woodPerTree()` = 6 + 2×伐木场(最多2) 再乘时代工具系数，四舍五入）；`food` 来源：村民采浆果 +2、农田收获 +4、牧场收获 +3、猎人打猎（A_FOOD_YIELD × 工具系数，浮点）；人口每秒消耗 `population*0.06` 食物，食物 <5 时民居/兵营停添人（不饿死、不失败）。
     - **村民状态机** `jobState`：0 找活、1→2 砍树、3→4 捡种子/种树、5→6 去农田/牧场收获、7→8 采浆果；有僵尸靠近(88)会打断工作逃跑。找活优先级：饿(食物<28)先去最近的浆果/食物建筑 → 附近种子 → 最近的成材树(460) → 食物来源 → 远处种子 → 闲逛。
-    - **树/种子/浆果**：`trees`（Tree：x,y,grow,big,alive,chops,shake）、`seeds`、`berries`（regen 冷却 26s）。砍 3 下倒树，必掉 1–2 颗种子，留树桩 decor；种下树苗 26 秒长成。`seedTrees()/seedBerries()/seedResourcesAround()`。
-    - **特殊建筑**（创造/建造模式轮盘 `SPECIAL_TYPES` 共 6 个）：`LUMBER_CAMP`(20木，砍树每棵 +2)、`RANCH`(25木，定期养牲畜)、`HUNTER_LODGE`(20木，出猎人自动猎野生动物)、`DOCK`(25木，必须建在已殖民大陆海边；不受六边形范围限制)、`BARRICADE`(10木，高血路障)、`BRAZIER`(15木，灼烧附近僵尸)。`QUARRY` 仍在建筑枚举里但不在轮盘中，未使用。
+    - **树/种子/浆果**：`trees`（Tree：x,y,grow,big,alive,chops,shake,falling,fallT,hurtFlash）、`seeds`、`berries`（regen 冷却 26s）。砍 3 下倒树，每砍一下树身白光，砍满后先旋转倒下 0.55s 再消失，必掉 1–2 颗种子，留树桩 decor；种下树苗 26 秒长成。`seedTrees()/seedBerries()/seedResourcesAround()`。树绘制高度 big 64 / small 44 世界单位。
+    - **轮盘建筑**（建造模式 `SPECIAL_TYPES` 共 10 个）：四种基础建筑 `HOUSE`(15木)、`FARM`(18木)、`TOWER`(25木)、`BARRACKS`(35木) + 六种特殊建筑 `LUMBER_CAMP`(20木，砍树每棵 +2)、`RANCH`(25木，定期养牲畜)、`HUNTER_LODGE`(20木，出猎人自动猎野生动物)、`DOCK`(25木，必须建在已殖民大陆海边)、`BARRICADE`(10木，高血路障)、`BRAZIER`(15木，灼烧附近僵尸)。`wheelCost(type)` 统一取价；`wheelPlacementError()/tryPlaceWheel()` 统一入口。`QUARRY` 仍在建筑枚举里但不在轮盘中，未使用。
     - **基础建筑**：箭塔 25 木（射程 200 世界单位，0.9s 一发 13×工具系数）、兵营 35 木（食物≥5 每 11s 出士兵至每营 2 名）、民居 15 木（食物≥5 每 13s 添村民，每户 2 名上限16）、农田 18 木（食物来源）。所有建造只能在**已殖民大陆**（`continentActive[]`）；主建筑以外不能直接建市政厅。
     - **时代**：旧石器→新石器→青铜→铁器，条件 `ERA_POP_REQ`/`ERA_HOUSE_REQ`；`ERA_TOOL_MUL` 提高砍树/采集/战绩。`houseCount()` 计入 HOUSE/LUMBER/QUARRY/RANCH/HUNTER_LODGE。
     - **建造范围**：`zoneRadius() = 95 + 房屋数×12 + 人口×2.5`（上限200）；锚点=存活的市政厅和房屋类建筑。`inBuildZone(x,y)`。
-    - **僵尸**：4 种（行尸/疾行者/巨尸/喷吐者）+ `level` Lv.1–6（每级 +16% 血、+12% 伤害）；波次：第3/5/7 波分别出疾行者/巨尸/喷吐者。同屏上限 64，到顶时新波暂停。每 4 波给已殖民大陆的僵尸聚落（`nestLevel[portal]` ≤6）升 1 级（目前只是等级/刷更强僵尸，视觉上骨堆变多，没有独立可摧毁的聚落建筑）。僵尸只会从已殖民大陆的墓地刷出、只追同大陆目标、不会下海。被咬死的村民 35% 1.6s 后爬起成行尸；感染者不计击杀。
+    - **僵尸（v0.4 无波次）**：4 种（行尸/疾行者/巨尸/喷吐者）+ `level` Lv.1–6（每级 +16% 血、+12% 伤害）。没有波次/倒计时；已殖民大陆的僵尸聚落（`nestLevel[portal]`，每约 80 秒 +1 级，≤6）按 `nestSpawnTimer` 一个个慢慢出怪（Lv.2+ 出疾行者、Lv.3+ 巨尸、Lv.4+ 喷吐者；出怪间隔 16s 起随等级缩短到约 4.5s）。同屏上限 64。僵尸只会从已殖民大陆的墓地刷出、只追同大陆目标、不会下海。被咬死的村民 35% 1.6s 后爬起成行尸；感染者不计击杀。
     - **墓地远离**：`relocatePortalsAway(cx,cy,continent)` 在主建筑落成/新殖民地建立时把该大陆墓地挪到离殖民地尽可能远处（目标≥520，受大陆大小限制）。
     - **动物**：鹿/野猪/野兔（野生，会逃跑）、牛/羊/鸡（牧场家畜）。`faceHold` 0.3s 朝向保持 + 逃跑滞回（68 进入、118 退出 + 200 硬退出）防鬼畜抖动。
     - **航海远征**：有 DOCK 且仍有未殖民大陆时右侧出现“远征”按钮；消耗 50 木材+30 食物；`ships` 从最近码头直线驶向 `world.site[c]`，到达后 `foundColony` 建一座市政厅 + 3 村民 + 1 士兵（不预建其它），并把该大陆墓地挪远；`focusPending` 会让镜头移过去。
-    - **土路**：开局随主建筑 `initRoads()`；村民每 2.4–3.8s 花 1 木材延长土路（`MAX_ROAD_CELLS=280`）；人类在 road 格上移速 ×1.4（`humanSpeedMul`）；跨河 road 格变 BRIDGE（绘制 tile_bridge）。
+    - **土路**：开局随主建筑 `initRoads()` 只在市政厅附近修十字小径（v0.4.1 起不再铺一条通往僵尸墓地的长路）；村民每 2.4–3.8s 花 1 木材朝最近的人类建筑延长土路（`MAX_ROAD_CELLS=280`）；人类在 road 格上移速 ×1.4（`humanSpeedMul`）；跨河 road 格变 BRIDGE（绘制 tile_bridge）。
 - `GameView.java`（约 1300 行）：
   - 全屏地图、无 HUD 长条大黑框。镜头：`camX/camY` 世界中心、`zoom` 0.35–2.6、`ppu = (viewW/1000)*zoom`；单指拖动平移、双指捏合缩放。
   - 世界底图 `worldBg`：每 16px 瓦片烘焙为 32px（`BG_TILE_PX=32`，RGB_565 约 15MB），`drawMap` 用矩阵 `ppu/(32/24)` 绘制；土路事件 `drainRoadEvents()` 直接画进底图。小地图 `minimapBmp` 由 World.terrainColor 生成。
-  - 极简 HUD：左上时代/人口；顶部中间波次胶囊 + 消息胶囊；右上“设置”按钮、下方小地图（可点跳转）以及 `− + 城` 小按钮；左下木材/食物胶囊与四个建造图标（名称+木材价），右下“建造/退出”按钮，有码头时其上是“远征”按钮；底部中间一行很轻的提示文字。
-  - **六边形建造范围**：`Game.HEX_R=27`，尖顶 axial 坐标系（`worldToHex`/`hexCenterX/Y`），进入建造模式才绘制，按 `inBuildZone` 且 `world.isBuildable` 过滤；**长按**（330ms）触发，`openRadial()` 取六边形中心并弹出 6 项轮盘，`ACTION_MOVE` 选扇区、`ACTION_UP` 调 `game.tryPlaceSpecial(Game.SPECIAL_TYPES[sel], hx, hy)`；滑回中心取消。
+  - 极简 HUD：左上木材/食物胶囊 + 时代/人口小字（v0.4 资源从底部上移）；顶部中间只在有事件时显示消息胶囊（无波次胶囊/倒计时）；右上“设置”按钮、下方小地图（可点跳转）以及 `− + 城` 小按钮；右下“建造/退出”按钮，有码头时其上是“远征”按钮；底部中间轻量提示文字。**底部四个建造卡片已删除**（v0.4），全部建筑都在轮盘里。
+  - **六边形建造范围**：`Game.HEX_R=27`，尖顶 axial 坐标系（`worldToHex`/`hexCenterX/Y`），进入建造模式才绘制，按 `inBuildZone` 且 `world.isBuildable` 过滤；**长按 330ms** 触发 `openRadialAt()`，取六边形中心并弹出 **10 项轮盘**（每个图标下方显示木材价；`ACTION_MOVE` 选扇区，`ACTION_UP` 调 `game.tryPlaceWheel(Game.SPECIAL_TYPES[sel], hx, hy)`；滑回中心取消；轻点不弹轮盘，拖动仍平移）。`step()` 里检查 `pressing` 计时。
   - **设置/关于**：`settingsOpen/aboutOpen`，设置里有“检查更新”（调 `host.checkUpdate(true)`，应用内网络检查）、“关于我们”（版本、简介、仓库）、关闭；关于页从 PackageManager 取 versionName。
   - **更新弹窗**：`UpdateInfo`/`Updater` 走 GitHub API（repo `zqy520150/-`）；三种镜像前缀 `ghfast.top`/`gh-proxy.com`/`ghproxy.net` + 直连，写入 cache 后校验 zip，`PackageInstaller` 安装（`InstallActivity` 回调），需要用户系统确认/未知来源权限，**不会跳浏览器**。
-  - 所有精灵由 `loadSprites()` 读 `assets/sprites/<name>.png`；**新增素材必须加入 `ALL_SPRITES`**（或 HUMAN_SPRITES）否则运行时拿不到位图。
+- 所有精灵由 `loadSprites()` 读 `assets/sprites/<name>.png`；**新增素材必须加入 `ALL_SPRITES`**（或 HUMAN_SPRITES）否则运行时拿不到位图。
+  - 海面波光 `drawWaterShimmer()` 固定在世界 96 单位网格上缓慢明暗（不再按秒随机跳位置）；`World` 生成时 `removeTinyIslands(24)` 清掉 <24 格碎岛，海面小岛 `continent=-1`（不再占用 3/4 越界编号）；`MainActivity` 通过反射设置 `layoutInDisplayCutoutMode`（SHORT_EDGES/ALWAYS）铺满刘海屏；`onApplyWindowInsets()` 变化只更新安全边距并重绘，**不再调用 `layoutWorld()` 重置世界**。
 - `MainActivity.java`：全屏沉浸、`setContentView(GameView)`、1.8s 后静默检查更新、onPause/onResume 通知 view；其余更新逻辑同旧版。
 - `AndroidManifest.xml`：`package="com.zqy.zombieempire"`，minSdk 23、targetSdk 30，`android:screenOrientation="landscape"`，权限 INTERNET / ACCESS_NETWORK_STATE / REQUEST_INSTALL_PACKAGES；label 僵尸与帝国；versionName 当前 `0.3.0` versionCode `6`。
 - 素材：`tools/make_art.py`（全部手写像素矩阵/调色板生成 PNG；包含 4 套人类外观、3 套僵尸肤色变体、动物、建筑、地形瓦片、图标等；`make_variants()` 生成变体后缀 `_v0/_v1/_v2`、`villager_0..3_a/b`、`soldier_0..3_a/b`）。改素材后 `python3 tools/make_art.py`。`assets/sprites/` 目前约 132 张 PNG。
 - 预览图在 `tools/preview/`（不是游戏运行画面，仅调试/预览）。
 
-## 最近用户要求（v0.3.0 已做）
+## 最近用户要求（v0.3.0 / v0.4.x 已做）
 - 横屏、去掉大黑框、简约 HUD
 - 六边形显示建造范围，长按六边形弹出轮盘选择建筑
 - 去掉每秒自动加钱；改成村民砍树、捡种子种树、采浆果；用木材建屋
@@ -62,17 +63,20 @@ java -cp tests/out com.zqy.zombieempire.GameTest
 - 僵尸离人类居住地远；僵尸能扩建聚落（目前每 4 波骨堆扩建 + 等级提升，没有独立聚落实体/可摧毁建筑）；僵尸有等级体系（Lv1–6）
 - 修复鹿（动物）行走左右鬼畜抖动
 - 右上角“设置”：检查更新（应用内下载不跳浏览器）+ 关于我们
+- **v0.4.0**：删除底部四个建造卡片，全部建筑走六边形轮盘；取消波次与波次倒计时，僵尸从聚落慢慢持续出怪、随聚落等级变强；砍树白光 + 倒下动画；资源上移到左上。
+- **v0.4.1**：修复截图中的画面问题：刘海屏左侧黑边（全屏铺满）；海面零散 2~5 格碎岛清理；海面波光不再乱跳；树木尺寸调正常；修复 insets 变化重置世界/进度；土路不再通往僵尸墓地；建造模式恢复为长按六边形弹出轮盘，轮盘内 10 个建筑都直接显示木材价；删除底部建造按钮。
 
 ## 已知问题 / 待改进（未做）
-- 游戏**无存档**：每次启动新世界。可以在 Game/World 上做序列化或 SharedPreferences 存种子+状态。
+- 游戏**无存档**：每次启动新世界。可以在 Game/World 上做序列化或 SharedPreferences 存种子+状态。（v0.4.1 已修掉 insets 变化导致的意外重置）
 - 无音效/背景音乐。
-- 数值平衡未细调：自动模拟 240s 结果偏差（挂机/简单 bot 早期容易丢主建筑，木材积累慢；首波 30s；bot 在 240s 内可能只建 1–2 座就被拆）；实际手玩可能偏难/偏慢，需要按用户反馈调价/调村民速度/首波时间（`tryPlaceMain` 里 `nextWaveIn=30f`，`START_FOOD=30f`）。
+- 数值平衡未细调：自动模拟 240s 结果偏差（挂机/简单 bot 早期容易丢主建筑，木材积累慢；bot 在 240s 内可能只建 1–2 座就被拆）；实际手玩可能偏难/偏慢，需要按用户反馈调价/调村民速度（`START_FOOD=30f`）。
 - 僵尸聚落扩建只是 `nestLevel[]` + 墓周 `zombie_totem` 贴图 + 更高等级僵尸；没有可进攻/摧毁的僵尸建筑或僵尸主动建新聚落。
 - 动物/僵尸/人类寻路是直线+滑步，没有完整寻路；帆船直线航行可能穿过陆地。
 - 拥堵上限：同屏 64 僵尸时后续波次会暂停直到僵尸死亡。
 - Windows/视觉：新 HUD 在真机上的排版、六边形轮盘/设置面板可点区域还需真机验证；截图反馈前用户装的是 0.2.x，0.3.0 尚未收到用户实测反馈。
 - `WorldRender.java` 预览仍画所有大陆的推荐点/主城标记吗？已改成只画主大陆一座；但预览非实时画面。
 - 用户曾抱怨“大黑框”“反应慢”；交互要尽量简洁，别在聊天里贴太长；改完打包发给手机 `/sdcard/Download/` 并发布 Release。
+- 海面小岛现在只是风景（continent=-1），不可殖民/建造。
 
 ## 版本记录
 - v0.1.0 基础半塔防（Android Java 原生）
@@ -80,7 +84,9 @@ java -cp tests/out com.zqy.zombieempire.GameTest
 - v0.2.1 世界底图 2 倍分辨率
 - v0.2.2 修复海面孤立浅海斑块
 - v0.2.3 初始只一座主城；远征新殖民地只带市政厅+3村民+1士兵
-- **v0.3.0（当前）**：横屏极简 HUD、0 木材+免费主建筑、劳作经济、六边形范围+轮盘、僵尸等级与聚落扩建、动物防抖、设置/关于/应用内更新
+- **v0.3.0**：横屏极简 HUD、0 木材+免费主建筑、劳作经济、六边形范围+轮盘、僵尸等级与聚落扩建、动物防抖、设置/关于/应用内更新
+- **v0.4.0**：取消波次与底部建造卡片；僵尸聚落缓慢持续出怪与升级；砍树白光+倒下动画；六边形轮盘统管全部建筑；资源上移
+- **v0.4.1（当前）**：刘海屏全屏无黑边、清理碎岛、波光稳定、树木尺寸、insets 不重置世界、土路不连墓地、恢复长按六边形轮盘并在轮盘内显示全部 10 种建筑与木材价
 
 ## 新会话快速开场建议
 直接说：“继续做《僵尸与帝国》，先读 `/root/workspace/zombies-empire/HANDOFF.md`，项目在 `/root/workspace/zombies-empire`，token/签名路径见文档。当前 v0.3.0 已发布，下一步按我新需求改。”

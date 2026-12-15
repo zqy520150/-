@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
@@ -29,6 +30,16 @@ public class MainActivity extends Activity implements GameView.Host {
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // 让画面铺满刘海/挖孔屏：默认模式在横屏时会把刘海一侧留成黑边（截图左边的黑条）
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                // 直接写字段会在 android-23 编译包里找不到符号，用反射兼容各版本
+                java.lang.reflect.Field f = WindowManager.LayoutParams.class.getField("layoutInDisplayCutoutMode");
+                f.setInt(lp, (Build.VERSION.SDK_INT >= 30) ? 3 : 1); // ALWAYS / SHORT_EDGES
+                getWindow().setAttributes(lp);
+            } catch (Throwable ignored) {}
+        }
         applyImmersive();
         gameView = new GameView(this);
         gameView.setHost(this);

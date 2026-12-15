@@ -1,5 +1,7 @@
 package com.zqy.zombieempire;
 
+import java.util.ArrayDeque;
+
 /** v0.3 引擎测试：横屏极简重构后的资源/开局/动物等纯逻辑验证。 */
 public class GameTest {
     static int passed = 0, failed = 0;
@@ -91,6 +93,7 @@ public class GameTest {
         section("大世界生成");
         long[] seeds = {12345L, 777L, 20261215L, 42L, 314159L};
         boolean riverToSea = true, sitesOk = true, portalsOk = true, edgeOcean = true, noShoal = true;
+        boolean noTinyIsland = true, continentOk = true;
         for (long seed : seeds) {
             World w = new World(seed);
             if (w.riverCount() < 20) riverToSea = false;
@@ -124,12 +127,40 @@ public class GameTest {
                 }
                 if (!land) noShoal = false;
             }
+            // 碎岛清理 & 大陆编号范围（小岛不能占用 3/4 这种越界编号导致数组崩溃）
+            boolean[] seen = new boolean[World.COLS * World.ROWS];
+            for (int i = 0; i < seen.length; i++) {
+                if (seen[i]) continue;
+                int c = i % World.COLS, r = i / World.COLS;
+                if (World.isOceanTerrain(w.terrainCell(c, r))) continue;
+                ArrayDeque<Integer> q = new ArrayDeque<Integer>();
+                q.add(i); seen[i] = true;
+                int sz = 0;
+                while (!q.isEmpty()) {
+                    int cur = q.poll(); sz++;
+                    int cc = cur % World.COLS, rr = cur / World.COLS;
+                    for (int dr = -1; dr <= 1; dr++) for (int dc = -1; dc <= 1; dc++) {
+                        int nc = cc + dc, nr = rr + dr;
+                        if (!World.inBounds(nc, nr)) continue;
+                        int ni = nr * World.COLS + nc;
+                        if (seen[ni] || World.isOceanTerrain(w.terrainCell(nc, nr))) continue;
+                        seen[ni] = true; q.add(ni);
+                    }
+                }
+                if (sz < 24) noTinyIsland = false;
+            }
+            for (int i = 0; i < World.COLS * World.ROWS; i++) {
+                int cid = w.continent[i];
+                if (cid < -1 || cid >= World.CONTINENTS) continentOk = false;
+            }
         }
         check(riverToSea, "每张地图有河流且流入海洋");
         check(sitesOk, "每块大陆都有可建造的殖民点");
         check(portalsOk, "每块大陆 2 个墓地位于陆地");
         check(edgeOcean, "地图四周都是海洋");
         check(noShoal, "海上没有孤立浅海斑块");
+        check(noTinyIsland, "海上没有 24 格以下的零散碎岛");
+        check(continentOk, "小岛不再占用越界的大陆编号");
     }
 
     static void startTests() {
@@ -358,7 +389,7 @@ public class GameTest {
         if (sp != null) {
             g.materials = 5f;
             String em = g.specialPlacementError(Game.BARRICADE, sp[0], sp[1]);
-            check(em != null && em.contains("材料不足"), "材料不足拒绝");
+            check(em != null && em.contains("木材不足"), "木材不足拒绝");
             g.materials = 999f;
             check(g.tryPlaceSpecial(Game.BARRICADE, sp[0], sp[1]), "建成拒马");
             check(Math.abs(g.materials - (999f - Game.B_MAT_COST[Game.BARRICADE])) < 0.01f, "扣木材正确");
@@ -402,6 +433,14 @@ public class GameTest {
     static void roadTests() {
         section("村民修路与加速");
         Game g = started(12345L);
+        boolean roadToPortal = false;
+        for (int r = 0; r < g.roadRows; r++) for (int c = 0; c < g.roadCols; c++) {
+            if (g.road[r * g.roadCols + c] == 0) continue;
+            float cx = (c + 0.5f) * World.TILE, cy = (r + 0.5f) * World.TILE;
+            for (int i = 0; i < g.portalCount; i++)
+                if (dist(cx, cy, g.portalX[i], g.portalY[i]) < 60f) roadToPortal = true;
+        }
+        check(!roadToPortal, "土路不再直接修到僵尸墓地");
         check(g.roadCount >= 0, "有土路网格");
         check(Game.ROAD_SPEED > 1.2f, "土路加速倍率 " + Game.ROAD_SPEED);
         // 找里面一格 road 或直接手动标记
@@ -433,7 +472,6 @@ public class GameTest {
         check(g.zombiesSpawnedTotal > early, "之后仍有僵尸从墓地一个个慢慢出来（累计 " + g.zombiesSpawnedTotal + " 只）");
         // 聚落随时间升级（不是按波次）
         Game g2 = started(12345L);
-        for (int i = 0; i < g2.portalCount; i++) check(g2.nestLevel[i] == 1 || g2.portalContinent[i] != 0 || true, "");
         g2.gameTime = 85f;
         g2.update(0.05f);
         boolean lv2 = false;
@@ -472,6 +510,15 @@ public class GameTest {
         }
         check(Game.wheelCost(Game.TOWER) == Game.B_COST[Game.TOWER]
                 && Game.wheelCost(Game.BARRICADE) == Game.B_MAT_COST[Game.BARRICADE], "轮盘价格函数正确");
+        boolean hasBase = false, hasFarmBase = false, hasTowerBase = false, hasBarracksBase = false;
+        for (int t : Game.SPECIAL_TYPES) {
+            if (t == Game.HOUSE) hasBase = true;
+            if (t == Game.FARM) hasFarmBase = true;
+            if (t == Game.TOWER) hasTowerBase = true;
+            if (t == Game.BARRACKS) hasBarracksBase = true;
+        }
+        check(hasBase && hasFarmBase && hasTowerBase && hasBarracksBase,
+                "原底部四种建筑（民居/农田/箭塔/兵营）都在六边形轮盘里");
     }
 
     static void animalTests() {

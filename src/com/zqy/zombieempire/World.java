@@ -216,7 +216,8 @@ public class World {
                         float iv = isle * 3.6f + 0.02f;
                         if (iv > 0.12f) {
                             best = iv;
-                            bi = 3 + (c * 31 + r * 17) % 2;
+                            // 小岛是风景，不属于任何可殖民大陆（不要再给 3/4 这种越界大陆编号）
+                            bi = -1;
                         }
                     }
                 }
@@ -248,6 +249,8 @@ public class World {
                 continent[id] = (byte) cid;
             }
         }
+        // 清掉大洋里只有几格大的碎岛（截图里海上孤零零的 2~5 格陆地），只保留成规模的小岛
+        removeTinyIslands(24);
 
         // 清理海上孤立的浅海斑块：周围 2 格没有任何陆地的浅海改回海洋，
         // 避免大洋中间出现莫名其妙的浅蓝色小方块
@@ -303,6 +306,40 @@ public class World {
         generateRivers(rng);
         placeColonySites(rng);
         placePortals(rng);
+    }
+
+    /** 把面积过小、孤立的碎岛变回海洋（8 邻接连通），避免海上出现零散 2~5 格陆地 */
+    private void removeTinyIslands(int minCells) {
+        boolean[] seen = new boolean[COLS * ROWS];
+        int[] stack = new int[COLS * ROWS];
+        int[] comp = new int[COLS * ROWS];
+        int[] dc = {1, -1, 0, 0, 1, 1, -1, -1};
+        int[] dr = {0, 0, 1, -1, 1, -1, 1, -1};
+        for (int i = 0; i < COLS * ROWS; i++) {
+            if (seen[i] || isOceanTerrain(terrain[i])) continue;
+            int sp = 0, cp = 0;
+            stack[sp++] = i;
+            seen[i] = true;
+            while (sp > 0) {
+                int cur = stack[--sp];
+                comp[cp++] = cur;
+                int c = cur % COLS, r = cur / COLS;
+                for (int k = 0; k < 8; k++) {
+                    int nc = c + dc[k], nr = r + dr[k];
+                    if (!inBounds(nc, nr)) continue;
+                    int ni = nr * COLS + nc;
+                    if (seen[ni] || isOceanTerrain(terrain[ni])) continue;
+                    seen[ni] = true;
+                    stack[sp++] = ni;
+                }
+            }
+            if (cp < minCells) {
+                for (int k = 0; k < cp; k++) {
+                    terrain[comp[k]] = OCEAN;
+                    continent[comp[k]] = -1;
+                }
+            }
+        }
     }
 
     private void computeCoastDist() {

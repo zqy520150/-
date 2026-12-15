@@ -75,7 +75,7 @@ public class Game {
     // ================== 装饰 / 贴花 / 投射物 ==================
     public static final int D_TREE_BIG = 0, D_TREE_SMALL = 1, D_BUSH = 2, D_ROCK = 3, D_STUMP = 4, D_BONES = 5;
     public static final float[] D_RADIUS = {24f, 17f, 13f, 14f, 12f, 10f};
-    public static final float[] D_SPRITE_H = {76f, 52f, 26f, 22f, 22f, 18f};
+    public static final float[] D_SPRITE_H = {64f, 44f, 26f, 22f, 22f, 18f};
     public static final int DECAL_BLOOD_RED = 0, DECAL_BLOOD_GREEN = 1,
             DECAL_CORPSE_HUMAN = 2, DECAL_CORPSE_ZOMBIE = 3, DECAL_RUIN = 4;
     public static final int PROJ_ARROW = 0, PROJ_ACID = 1;
@@ -788,12 +788,7 @@ public class Game {
         roadEvents.clear();
         if (colonies.isEmpty()) return;
         Colony home = colonies.get(0);
-        // 从市政厅向同大陆的墓地各修一条路
-        for (int i = 0; i < portalCount; i++) {
-            if (portalContinent[i] != 0) continue;
-            markRoadLine(home.x, home.y, portalX[i], portalY[i]);
-        }
-        // 市政厅附近的十字小径
+        // 只在市政厅附近修十字小径，不再给僵尸墓地铺一条横穿大陆的长路
         markRoadLine(home.x, home.y - 30f, home.x, home.y + 150f);
         markRoadLine(home.x - 120f, home.y + 40f, home.x + 120f, home.y + 40f);
     }
@@ -851,7 +846,7 @@ public class Game {
         }
         for (Tree t : trees) {
             if (!t.alive) continue;
-            if (Math.abs(x - t.x) < 18f + halfW * 0.3f && y > t.y - (t.big ? 66f : 44f) && y < t.y + 12f) return "这里有树";
+            if (Math.abs(x - t.x) < 18f + halfW * 0.3f && y > t.y - (t.big ? 56f : 38f) && y < t.y + 12f) return "这里有树";
             if (dist(x, y, t.x, t.y) < rc * 0.5f + 12f) return "这里有树";
         }
         for (Decor d : decor) {
@@ -891,7 +886,7 @@ public class Game {
 
     public String specialPlacementError(int type, float x, float y) {
         if (type < LUMBER_CAMP || type > DOCK) return "这种建筑不能直接建造";
-        if (materials + 0.001f < B_MAT_COST[type]) return "材料不足（需要 " + B_MAT_COST[type] + "）";
+        if (materials + 0.001f < B_MAT_COST[type]) return "木材不足（需要 " + B_MAT_COST[type] + " 木材）";
         if (countBuildings(type) >= B_CAP[type]) return B_NAMES[type] + "已达上限";
         if (type == DOCK) {
             int ci = world.continentAt(x, y);
@@ -1290,11 +1285,6 @@ public class Game {
                 for (Building b : buildings) {
                     if (!b.alive) continue;
                     float d = dist(cx, cy, b.x, b.y);
-                    if (d < nearest) nearest = d;
-                }
-                for (int i = 0; i < portalCount; i++) {
-                    if (!continentActive[portalContinent[i]]) continue;
-                    float d = dist(cx, cy, portalX[i], portalY[i]);
                     if (d < nearest) nearest = d;
                 }
                 float score = rng.nextFloat() * 22f - nearest * 0.04f;

@@ -94,8 +94,9 @@ public class GameView extends View {
     private final RectF aboutCloseRect = new RectF();
 
     // 手势
-    private boolean mapDown = false, panning = false, gestureMoved = false, pinchActive = false;
+    private boolean mapDown = false, panning = false, pressing = false, gestureMoved = false, pinchActive = false;
     private float gestureDownX, gestureDownY, lastX, lastY;
+    private long pressStartNs = 0;
     private float pinchStartDist = 1f, pinchStartZoom = 1f, pinchAnchorWX, pinchAnchorWY;
 
     // 创造模式（六边形）
@@ -245,7 +246,8 @@ public class GameView extends View {
         int l = insets.getSystemWindowInsetLeft(), r = insets.getSystemWindowInsetRight();
         if (t != insetTop || b != insetBottom || l != insetLeft || r != insetRight) {
             insetTop = t; insetBottom = b; insetLeft = l; insetRight = r;
-            if (viewW > 0 && viewH > 0) layoutWorld();
+            // 只更新安全边距，不能重建世界/重置游戏（系统栏、刘海 insets 随时可能变化）
+            invalidate();
         }
         return insets;
     }
@@ -266,7 +268,7 @@ public class GameView extends View {
         world = new World(seed);
         game = new Game(world, seed ^ 0x9E3779B97F4A7C15L);
         worldW = world.width; worldH = world.height;
-        creativeMode = false; radialOpen = false;
+        creativeMode = false; radialOpen = false; pressing = false;
         panning = false; mapDown = false; pinchActive = false;
         settingsOpen = false; aboutOpen = false;
         updateState = UPD_NONE; panelHidden = false;
@@ -311,6 +313,11 @@ public class GameView extends View {
                 game.focusPending = false;
                 clampCamera();
             }
+        }
+        // 建造模式：按住六边形 330ms 后弹出轮盘
+        if (pressing && !radialOpen && !pinchActive && System.nanoTime() - pressStartNs > 330000000L) {
+            pressing = false;
+            openRadialAt(gestureDownX, gestureDownY);
         }
     }
 
@@ -480,17 +487,23 @@ public class GameView extends View {
     }
 
     private void drawWaterShimmer(Canvas c) {
+        // 波光固定在世界网格上、缓慢明暗，不再每秒随机换位置（旧版像满屏乱跳的白色小横线）
         float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
-        int tq = (int) (timeSec * 1.4f);
-        for (int k = 0; k < 30; k++) {
-            float wx = camX + (hash01(k * 17 + 3, tq + k * 5) * 2f - 1f) * halfW;
-            float wy = camY + (hash01(k * 13 + 7, tq + k * 3 + 11) * 2f - 1f) * halfH;
-            byte t = world.terrainAt(wx, wy);
-            if (!World.isOceanTerrain(t) && t != World.RIVER) continue;
-            float alpha = 0.22f + 0.22f * (float) Math.sin(timeSec * 2.0f + k * 1.3f);
-            fillPaint.setColor(((int) (clamp(alpha, 0f, 0.55f) * 255) << 24) | 0xD6F0F0);
-            float px = sx(wx), py = sy(wy);
-            c.drawRect(px, py, px + 9f * ppu, py + Math.max(1.5f, 1.3f * ppu), fillPaint);
+        int c0 = (int) Math.floor((camX - halfW) / 96f), c1 = (int) Math.floor((camX + halfW) / 96f);
+        int r0 = (int) Math.floor((camY - halfH) / 96f), r1 = (int) Math.floor((camY + halfH) / 96f);
+        for (int r = r0; r <= r1; r++) {
+            for (int cc = c0; cc <= c1; cc++) {
+                if (hash01(cc * 37 + 11, r * 53 + 29) > 0.34f) continue;
+                float wx = (cc + 0.2f + hash01(cc * 7 + 1, r * 13 + 5) * 0.6f) * 96f;
+                float wy = (r + 0.25f + hash01(cc * 17 + 3, r * 19 + 7) * 0.5f) * 96f;
+                byte t = world.terrainAt(wx, wy);
+                if (!World.isOceanTerrain(t) && t != World.RIVER) continue;
+                float phase = hash01(cc * 5 + 2, r * 3 + 9) * 6.283f;
+                float a = 0.08f + 0.20f * (0.5f + 0.5f * (float) Math.sin(timeSec * 1.6f + phase));
+                fillPaint.setColor(((int) (clamp(a, 0f, 0.4f) * 255) << 24) | 0xD6F0F0);
+                float px = sx(wx), py = sy(wy);
+                c.drawRect(px, py, px + 7f * ppu, py + Math.max(1.5f, 1.1f * ppu), fillPaint);
+            }
         }
     }
 
@@ -685,10 +698,10 @@ public class GameView extends View {
         float h;
         if (frac >= 1f) {
             name = t.big ? "tree_big" : "tree_small";
-            h = t.big ? 76f : 52f;
+            h = t.big ? 64f : 44f;
         } else {
             name = "tree_small";
-            h = 52f * (0.28f + 0.72f * frac);
+            h = 44f * (0.28f + 0.72f * frac);
         }
         float shake = t.shake > 0f ? (float) Math.sin(timeSec * 55f + t.x) * 1.6f : 0f;
         drawShadow(c, t.x, t.y, h * 0.45f);
@@ -1037,7 +1050,7 @@ public class GameView extends View {
 
         // 建造模式提示（轻量，仅进入建造模式时显示）
         if (creativeMode) {
-            String hint2 = "点六边形弹出轮盘 · 按住滑动选择 · 松手建造";
+            String hint2 = "长按六边形弹出轮盘 · 滑动选择 · 松手建造";
             textPaint.setTextSize(dp(9f));
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setColor(0xB0C7D3DE);
@@ -1046,7 +1059,7 @@ public class GameView extends View {
     }
 
     private void drawMinimapAndZoom(Canvas c, float top, float right) {
-        float mmW = dp(92), mmH = dp(62);
+        float mmW = dp(92), mmH = dp(65);
         minimapRect.set(right - mmW, top, right, top + mmH);
         fillPaint.setColor(0x800B131A);
         c.drawRect(minimapRect, fillPaint);
@@ -1252,7 +1265,7 @@ public class GameView extends View {
             return;
         }
         radialCellWX = hx; radialCellWY = hy;
-        float marginX = dp(100), marginY = dp(118);
+        float marginX = dp(104), marginY = dp(124);
         float px = sx(hx), py = sy(hy);
         if (viewW < 2 * marginX) radialCx = viewW * 0.5f;
         else radialCx = clamp(px, marginX, viewW - marginX);
@@ -1284,7 +1297,7 @@ public class GameView extends View {
         c.drawPath(hexPath, hedgeStroke);
 
         int n = Game.SPECIAL_TYPES.length;
-        float outer = dp(88);
+        float outer = dp(94);
         fillPaint.setColor(0xE60E1820);
         c.drawCircle(radialCx, radialCy, outer, fillPaint);
         strokePaint.setColor(0x55FFD76A);
@@ -1294,6 +1307,7 @@ public class GameView extends View {
         c.drawCircle(radialCx, radialCy, dp(24), fillPaint);
 
         textPaint.setTypeface(boldFace);
+        textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setShadowLayer(dp(1.2f), 0, dp(1f), 0xCC000000);
         for (int i = 0; i < n; i++) {
             double ang = Math.toRadians(-90 + i * (360.0 / n));
@@ -1302,15 +1316,19 @@ public class GameView extends View {
             int type = Game.SPECIAL_TYPES[i];
             boolean sel = radialSelected == i;
             boolean afford = game.materials + 0.001f >= Game.wheelCost(type);
-            float rad = dp(17) * (sel ? 1.16f : 1f);
+            float rad = dp(16.5f) * (sel ? 1.16f : 1f);
             fillPaint.setColor(sel ? 0xE62F4A3A : 0xDD14222E);
             c.drawCircle(ix, iy, rad, fillPaint);
             strokePaint.setColor(sel ? 0xFFE2C15A : 0xFF3A5064);
             strokePaint.setStrokeWidth(sel ? dp(2.0f) : dp(1.2f));
             c.drawCircle(ix, iy, rad, strokePaint);
             // 图标按比例缩放到圆内
-            float ih = sel ? dp(21) : dp(18);
+            float ih = sel ? dp(20) : dp(17);
             drawIconCenteredInCircle(c, BUILDING_SPRITES[type], ix, iy, ih, afford ? 255 : 95);
+            // 每个图标下方直接标出木材价格（原来底部建造卡片上的价格搬进轮盘）
+            textPaint.setTextSize(dp(7.5f));
+            textPaint.setColor(afford ? C_GOLD : C_BAD);
+            c.drawText(Game.wheelCost(type) + "木", ix, iy + rad + dp(9f), textPaint);
         }
         textPaint.clearShadowLayer();
         textPaint.setTextAlign(Paint.Align.CENTER);
@@ -1472,9 +1490,9 @@ public class GameView extends View {
     // ================== 触控 ==================
     private void toggleCreative() {
         creativeMode = !creativeMode;
-        radialOpen = false; mapDown = false; panning = false;
+        radialOpen = false; mapDown = false; panning = false; pressing = false;
         if (creativeMode) {
-            game.say("建造模式：点绿色六边形弹出轮盘，按住滑动选择建筑，松手建造（消耗木材）");
+            game.say("建造模式：长按绿色六边形弹出轮盘，按住滑动选择建筑，松手建造（消耗木材）");
             game.messageTime = 3.2f;
         } else {
             game.say("退出建造模式");
@@ -1503,8 +1521,8 @@ public class GameView extends View {
                 if (zoomOutRect.contains(x, y)) { setZoom(zoom / 1.25f); return true; }
                 if (homeRect.contains(x, y)) { camX = game.townHallX; camY = game.townHallY; clampCamera(); return true; }
                 if (game.awaitingMain) {
-                    // 点草地放置主建筑
-                    if (!(y > viewH - dp(64) && x < dp(200))) {
+                    // 点草地放置主建筑；避开顶部 HUD 和底部提示条，别把主建筑建在界面下面
+                    if (y > safeT() + dp(52) && y < safeB() - dp(40)) {
                         game.tryPlaceMain(wxAt(x), wyAt(y));
                     }
                     return true;
@@ -1514,14 +1532,15 @@ public class GameView extends View {
                 gestureDownX = x; gestureDownY = y; lastX = x; lastY = y;
                 gestureMoved = false; panning = false; mapDown = true;
                 if (creativeMode) {
-                    // 点击/按住六边形：立刻弹出轮盘；按住期间轮盘一直存在
-                    openRadialAt(x, y);
+                    // 长按六边形才弹出轮盘（在 step() 里计时 330ms）；提前拖动则是平移地图
+                    pressing = true;
+                    pressStartNs = System.nanoTime();
                 }
                 return true;
             }
             case MotionEvent.ACTION_POINTER_DOWN: {
                 if (e.getPointerCount() >= 2) {
-                    radialOpen = false; panning = false; mapDown = false; gestureMoved = true;
+                    radialOpen = false; panning = false; mapDown = false; pressing = false; gestureMoved = true;
                     pinchActive = true;
                     float dx = e.getX(0) - e.getX(1), dy = e.getY(0) - e.getY(1);
                     pinchStartDist = Math.max(10f, (float) Math.sqrt(dx * dx + dy * dy));
@@ -1544,6 +1563,7 @@ public class GameView extends View {
                     return true;
                 }
                 if (radialOpen) { updateRadialSelection(x, y); return true; }
+                if (pressing && Math.hypot(x - gestureDownX, y - gestureDownY) > dp(12)) pressing = false;
                 if (!panning && mapDown) {
                     if (Math.hypot(x - gestureDownX, y - gestureDownY) > dp(10)) { panning = true; gestureMoved = true; }
                 }
@@ -1556,7 +1576,7 @@ public class GameView extends View {
                 return true;
             }
             case MotionEvent.ACTION_POINTER_UP: {
-                if (pinchActive) { pinchActive = false; mapDown = false; panning = false; gestureMoved = true; }
+                if (pinchActive) { pinchActive = false; mapDown = false; panning = false; pressing = false; gestureMoved = true; }
                 return true;
             }
             case MotionEvent.ACTION_UP: {
@@ -1571,8 +1591,9 @@ public class GameView extends View {
                 }
                 if (mapDown) {
                     mapDown = false;
+                    pressing = false;
                     if (!panning && !gestureMoved) {
-                        game.setRally(wxAt(x), wyAt(y));
+                        if (!creativeMode) game.setRally(wxAt(x), wyAt(y));
                     }
                     panning = false;
                     return true;
@@ -1580,7 +1601,7 @@ public class GameView extends View {
                 return true;
             }
             case MotionEvent.ACTION_CANCEL: {
-                radialOpen = false; pinchActive = false; mapDown = false; panning = false;
+                radialOpen = false; pinchActive = false; mapDown = false; panning = false; pressing = false;
                 return true;
             }
         }
