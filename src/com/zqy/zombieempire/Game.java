@@ -92,6 +92,14 @@ public class Game {
     /** 陆地可活动的最左 x（随所在高度变化） */
     public static float landMinX(float y) { return waterRight(y) + BANK_WIDTH + 4f; }
 
+    /** 右侧河流的左岸线（世界单位）：河在 x > riverRightEdge(y)，与左河一起蜿蜒夹住中间陆地 */
+    public static float riverRightEdge(float y) {
+        return WORLD_W - (54f + 15f * (float) Math.sin(y * 0.0125f + 2.2f) + 5f * (float) Math.sin(y * 0.033f + 0.4f));
+    }
+
+    /** 陆地可活动的最右 x（随所在高度变化） */
+    public static float landMaxX(float y) { return riverRightEdge(y) - BANK_WIDTH - 4f; }
+
     public static final float START_GOLD = 85f;
     public static final float TOWN_HALL_REBUILD_COST = 120f;
 
@@ -109,6 +117,7 @@ public class Game {
 
     public static class Zombie {
         public int type;
+        public int variant;
         public float x, y, hp, maxHp;
         public float speed, dmg, attackRange, attackInterval, cooldown;
         public float radius;
@@ -123,6 +132,7 @@ public class Game {
 
     public static class Human {
         public int type;
+        public int variant;
         public float x, y, hp, maxHp;
         public float speed, dmg, attackRange, attackInterval, cooldown;
         public float radius;
@@ -263,20 +273,31 @@ public class Game {
         zombiesSpawnedTotal = 0;
         buildingsLostTotal = 0;
 
-        portalX[0] = 146f; portalY[0] = worldH - 34f;
-        portalX[1] = 300f; portalY[1] = worldH - 24f;
-        portalX[2] = 522f; portalY[2] = worldH - 34f;
+        // 三个墓地每局位置随机（但都留在陆地上、不贴河）
+        float pyL = worldH - 26f - rng.nextFloat() * 12f;
+        portalY[0] = pyL;
+        float lo0 = landMinX(pyL) + 42f, hi0 = Math.min(214f, landMaxX(pyL) - 46f);
+        if (hi0 < lo0 + 1f) hi0 = lo0 + 1f;
+        portalX[0] = lo0 + rng.nextFloat() * (hi0 - lo0);
+        portalY[1] = worldH - 20f - rng.nextFloat() * 10f;
+        portalX[1] = 280f + rng.nextFloat() * 40f;
+        float pyR = worldH - 26f - rng.nextFloat() * 12f;
+        portalY[2] = pyR;
+        float hi2 = Math.min(448f, landMaxX(pyR) - 46f), lo2 = 400f;
+        if (hi2 < lo2 + 1f) lo2 = hi2 - 1f;
+        portalX[2] = lo2 + rng.nextFloat() * (hi2 - lo2);
 
         townHallX = 300f;
         townHallY = worldH * 0.30f;
 
+        // 初始村落每局随机布局（市政厅位置固定，其它建筑在各自街区里随机）
         addBuildingRaw(TOWN_HALL, townHallX, townHallY, 1f);
-        addBuildingRaw(TOWER, 188f, worldH * 0.39f, 1f);
-        addBuildingRaw(BARRACKS, 418f, worldH * 0.41f, 1f);
-        addBuildingRaw(HOUSE, 185f, worldH * 0.49f, 1f);
-        addBuildingRaw(HOUSE, 420f, worldH * 0.52f, 1f);
-        addBuildingRaw(FARM, 162f, worldH * 0.635f, 1f);
-        addBuildingRaw(FARM, 466f, worldH * 0.645f, 1f);
+        addInitialRandom(TOWER, 165f, 228f, 0.35f, 0.43f);
+        addInitialRandom(BARRACKS, 378f, 446f, 0.38f, 0.45f);
+        addInitialRandom(HOUSE, 155f, 222f, 0.46f, 0.54f);
+        addInitialRandom(HOUSE, 380f, 446f, 0.48f, 0.56f);
+        addInitialRandom(FARM, 160f, 228f, 0.60f, 0.68f);
+        addInitialRandom(FARM, 385f, 445f, 0.60f, 0.69f);
 
         // 初始居民/守军
         for (int i = 0; i < buildings.size(); i++) {
@@ -366,7 +387,7 @@ public class Game {
                         || road[idx - roadCols] != 0 || road[idx + roadCols] != 0;
                 if (!adj) continue;
                 float cx = c * ROAD_CELL + ROAD_CELL * 0.5f;
-                if (cx < landMinX(cy) + 12f || cx > WORLD_W - 16f) continue;
+                if (cx < landMinX(cy) + 12f || cx > landMaxX(cy) - 14f) continue;
                 if (cy < 70f || cy > worldH - 16f) continue;
                 float nearest = 1e9f;
                 for (int i = 0; i < buildings.size(); i++) {
@@ -394,6 +415,21 @@ public class Game {
         materials = Math.max(0f, materials - 1f);
         roadEvents.add(new int[]{bc, br});
         addDust(cx, cy, 2);
+    }
+
+    private Building addInitialRandom(int type, float xMin, float xMax, float fMin, float fMax) {
+        for (int i = 0; i < 160; i++) {
+            float x = xMin + rng.nextFloat() * (xMax - xMin);
+            float y = worldH * (fMin + rng.nextFloat() * (fMax - fMin));
+            if (siteError(type, x, y) == null) return addBuildingRaw(type, x, y, 1f);
+        }
+        // 兜底：按网格找合法位置
+        for (int yy = (int) (worldH * fMin); yy <= (int) (worldH * fMax); yy += 8) {
+            for (int xx = 100; xx < 520; xx += 8) {
+                if (siteError(type, xx, yy) == null) return addBuildingRaw(type, xx, yy, 1f);
+            }
+        }
+        return addBuildingRaw(type, (xMin + xMax) * 0.5f, worldH * (fMin + fMax) * 0.5f, 1f);
     }
 
     private void seedDecor() {
@@ -436,7 +472,7 @@ public class Game {
             if (dist(x, y, d.x, d.y) < rad + d.radius + 12f) return false;
         }
         // 不要贴着城镇最上方、屏幕边缘
-        return y > 80f && y < worldH - 95f && x > 24f + rad * 0.4f && x < WORLD_W - 24f - rad * 0.4f;
+        return y > 80f && y < worldH - 95f && x > landMinX(y) + rad + 8f && x < landMaxX(y) - rad - 8f;
     }
 
     private Building addBuildingRaw(int type, float x, float y, float hpMul) {
@@ -563,7 +599,7 @@ public class Game {
     public void setRally(float x, float y) {
         hasRally = true;
         rallyY = clamp(y, 12f, worldH - 12f);
-        rallyX = clamp(x, landMinX(rallyY) + 2f, WORLD_W - 10f);
+        rallyX = clamp(x, landMinX(rallyY) + 2f, landMaxX(rallyY) - 2f);
     }
 
     // ================== 建造 ==================
@@ -571,7 +607,7 @@ public class Game {
     private String siteError(int type, float x, float y) {
         float halfW = B_SPRITE_W[type] * 0.5f;
         if (x - halfW < landMinX(y) + 10f) return "太靠近河边了";
-        if (x + halfW > WORLD_W - 4f) return "太靠边了";
+        if (x + halfW > landMaxX(y) - 10f) return "太靠近河边了";
         if (y - B_SPRITE_H[type] < 6f) return "太靠上了";
         if (y > worldH - 82f) return "太靠近墓地了";
         if (dist(x, y, townHallX, townHallY) < 72f) return "离市政厅太近";
@@ -791,10 +827,11 @@ public class Game {
         z.attackRange = Z_RANGE[type];
         z.radius = Z_RADIUS[type];
         z.y = clamp(y, 14f, worldH - 10f);
-        z.x = clamp(x, landMinX(z.y) + 2f, WORLD_W - 12f);
+        z.x = clamp(x, landMinX(z.y) + 2f, landMaxX(z.y) - 2f);
         z.cooldown = rng.nextFloat() * 0.6f;
         z.retarget = rng.nextFloat() * 0.4f;
         z.animPhase = rng.nextFloat() * 6.28f;
+        z.variant = rng.nextInt(3);
         zombies.add(z);
         zombiesSpawnedTotal++;
         return z;
@@ -813,11 +850,12 @@ public class Game {
         }
         h.hp = h.maxHp;
         h.y = clamp(y, 12f, worldH - 12f);
-        h.x = clamp(x, landMinX(h.y), WORLD_W - 10f);
+        h.x = clamp(x, landMinX(h.y), landMaxX(h.y));
         h.wanderX = h.homeX; h.wanderY = h.homeY + rng.nextFloat() * 30f;
         h.wanderTimer = 1f + rng.nextFloat() * 3f;
         h.animT = rng.nextFloat() * 5f;
         h.retarget = rng.nextFloat() * 0.3f;
+        h.variant = rng.nextInt(4);
         humans.add(h);
         return h;
     }
@@ -965,7 +1003,7 @@ public class Game {
             }
         }
         h.y = clamp(h.y, 12f, worldH - 12f);
-        h.x = clamp(h.x, landMinX(h.y), WORLD_W - 10f);
+        h.x = clamp(h.x, landMinX(h.y), landMaxX(h.y));
     }
 
     private void updateVillager(Human h, float dt) {
@@ -998,7 +1036,7 @@ public class Game {
             }
         }
         h.y = clamp(h.y, 12f, worldH - 12f);
-        h.x = clamp(h.x, landMinX(h.y), WORLD_W - 10f);
+        h.x = clamp(h.x, landMinX(h.y), landMaxX(h.y));
     }
 
     // ================== 僵尸 ==================
@@ -1038,7 +1076,7 @@ public class Game {
                 }
             }
             z.y = clamp(z.y, 12f, worldH - 10f);
-            z.x = clamp(z.x, landMinX(z.y), WORLD_W - 10f);
+            z.x = clamp(z.x, landMinX(z.y), landMaxX(z.y));
         }
     }
 
@@ -1174,7 +1212,7 @@ public class Game {
             Zombie z = zombies.get(i);
             if (!z.alive) continue;
             z.y = clamp(z.y, 12f, worldH - 10f);
-            z.x = clamp(z.x, landMinX(z.y), WORLD_W - 10f);
+            z.x = clamp(z.x, landMinX(z.y), landMaxX(z.y));
         }
     }
 

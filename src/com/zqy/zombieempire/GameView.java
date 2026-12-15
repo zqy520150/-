@@ -128,8 +128,12 @@ public class GameView extends View {
     private static final int[] CARD_TYPES = {Game.TOWER, Game.BARRACKS, Game.HOUSE, Game.FARM};
 
     private static final String[] ALL_SPRITES = {
-            "zombie_walker_a", "zombie_walker_b", "zombie_runner_a", "zombie_runner_b",
-            "zombie_brute", "zombie_spitter", "villager_a", "villager_b", "soldier_a", "soldier_b",
+            "zombie_walker_v0_a", "zombie_walker_v0_b", "zombie_walker_v1_a", "zombie_walker_v1_b",
+            "zombie_walker_v2_a", "zombie_walker_v2_b",
+            "zombie_runner_v0_a", "zombie_runner_v0_b", "zombie_runner_v1_a", "zombie_runner_v1_b",
+            "zombie_runner_v2_a", "zombie_runner_v2_b",
+            "zombie_brute_v0", "zombie_brute_v1", "zombie_brute_v2",
+            "zombie_spitter_v0", "zombie_spitter_v1", "zombie_spitter_v2",
             "corpse_human", "corpse_zombie",
             "townhall", "tower", "barracks", "house", "farm", "graveyard",
             "lumber_camp", "quarry", "barricade", "brazier", "hammer", "wood", "coin",
@@ -138,6 +142,18 @@ public class GameView extends View {
             "tree_big", "tree_small", "bush", "rock", "stump", "bones",
             "arrow", "acid_a", "acid_b", "flag", "blood_red", "blood_green", "smoke", "spark",
             "tile_grass_0", "tile_grass_1", "tile_grass_2", "tile_grass_3", "tile_grass_4"};
+    private static final String[] HUMAN_SPRITES = buildHumanSpriteNames();
+
+    private static String[] buildHumanSpriteNames() {
+        String[] out = new String[16];
+        for (int v = 0; v < 4; v++) {
+            out[v * 4] = "villager_" + v + "_a";
+            out[v * 4 + 1] = "villager_" + v + "_b";
+            out[v * 4 + 2] = "soldier_" + v + "_a";
+            out[v * 4 + 3] = "soldier_" + v + "_b";
+        }
+        return out;
+    }
 
     // ===== 颜色 =====
     private static final int C_TEXT = 0xFFF2F6FA;
@@ -185,7 +201,10 @@ public class GameView extends View {
     }
 
     private void loadSprites() {
-        for (String n : ALL_SPRITES) {
+        ArrayList<String> names = new ArrayList<String>();
+        for (String n : ALL_SPRITES) names.add(n);
+        for (String n : HUMAN_SPRITES) names.add(n);
+        for (String n : names) {
             try {
                 InputStream in = getContext().getAssets().open("sprites/" + n + ".png");
                 Bitmap b = BitmapFactory.decodeStream(in);
@@ -500,6 +519,43 @@ public class GameView extends View {
                 px[py * w + pxx] = col;
             }
         }
+        // 5b. 右侧蜿蜒河流 + 沙岸（与左河相向弯曲）
+        for (int py = 0; py < h; py++) {
+            float wy = py / scale;
+            float re = Game.riverRightEdge(wy);
+            int minX = Math.max(0, (int) ((re - Game.BANK_WIDTH - 4f) * scale));
+            for (int pxx = minX; pxx < w; pxx++) {
+                float wx = pxx / scale;
+                int col;
+                if (wx > re) {
+                    float depth = wx - re;
+                    float t = clamp(depth / 46f, 0f, 1f);
+                    float wob = 0.06f * (float) Math.sin(wx * 0.07f - wy * 0.05f + 1.3f)
+                            + 0.04f * (float) Math.sin(wy * 0.11f + wx * 0.03f);
+                    t = clamp(t + wob, 0f, 1f);
+                    if (t < 0.333f) col = lerpColor(W0, W1, t * 3f);
+                    else if (t < 0.666f) col = lerpColor(W1, W2, (t - 0.333f) * 3f);
+                    else col = lerpColor(W2, W3, (t - 0.666f) * 3f);
+                    if (depth < 1.6f && hash01(pxx, py / 2) < 0.8f) col = 0xFFD6F0F0;
+                    else if (depth < 3.2f) col = 0xFF96D2DB;
+                } else {
+                    float edge = re - wx;
+                    float wob = 1.2f * (float) Math.sin(wy * 0.11f + 2.1f) + 0.8f * (float) Math.sin(wy * 0.27f + 0.6f);
+                    if (edge > Game.BANK_WIDTH + wob) continue;
+                    if (edge < 2.2f) col = WET;
+                    else if (edge < 6f) col = hash01(pxx, py / 2) < 0.7f ? SAND0 : 0xFF9E8A64;
+                    else if (edge < 11f) col = hash01(pxx / 2, py / 2) < 0.65f ? SAND1 : SAND2;
+                    else {
+                        float vv = hash01(pxx / 2 + 17, py / 2 + 13);
+                        col = vv < 0.45f ? 0xFF867656 : (vv < 0.8f ? 0xFF648C42 : 0xFFA6946C);
+                    }
+                    if (edge > 3f && edge < 14f && hash01(pxx / 4 + 19, py / 4 + 12) < 0.12f) {
+                        col = hash01(pxx, py) < 0.5f ? 0xFF908C82 : 0xFF6C6A62;
+                    }
+                }
+                px[py * w + pxx] = col;
+            }
+        }
         bg.setPixels(px, 0, w, 0, 0, w, h);
     }
 
@@ -593,7 +649,7 @@ public class GameView extends View {
             float cy = r * Game.GRID + Game.GRID * 0.5f;
             for (int col = 0; col < cols; col++) {
                 float cx = col * Game.GRID + Game.GRID * 0.5f;
-                if (cx < Game.landMinX(cy) + 4f) continue;
+                if (cx < Game.landMinX(cy) + 4f || cx > Game.landMaxX(cy) - 4f) continue;
                 if (!game.inBuildZone(cx, cy)) continue;
                 float sx = col * Game.GRID * scale;
                 float sy = mapTop + r * Game.GRID * scale;
@@ -743,8 +799,10 @@ public class GameView extends View {
         float hWorld = Game.H_SPRITE_H[h.type];
         int frame = ((int) (h.animT * 6.5f + h.x * 0.07f)) & 1;
         String name;
-        if (h.type == Game.H_SOLDIER) name = frame == 0 ? "soldier_a" : "soldier_b";
-        else name = frame == 0 ? "villager_a" : "villager_b";
+        int hv = h.variant % 4;
+        if (hv < 0) hv = 0;
+        if (h.type == Game.H_SOLDIER) name = "soldier_" + hv + (frame == 0 ? "_a" : "_b");
+        else name = "villager_" + hv + (frame == 0 ? "_a" : "_b");
         float lunge = h.attackAnim > 0f ? h.facing * h.attackAnim * 24f : 0f;
         drawShadow(c, h.x, h.y, 20f);
         drawSpriteH(c, name, h.x + lunge, h.y, hWorld, (int) (h.facing < 0 ? -1 : 1), pix);
@@ -755,10 +813,12 @@ public class GameView extends View {
     private void drawZombie(Canvas c, Game.Zombie z) {
         float hWorld = Game.Z_SPRITE_H[z.type];
         String name;
-        if (z.type == Game.Z_WALKER) name = (((int) (timeSec * 7f + z.animPhase)) & 1) == 0 ? "zombie_walker_a" : "zombie_walker_b";
-        else if (z.type == Game.Z_RUNNER) name = (((int) (timeSec * 11f + z.animPhase)) & 1) == 0 ? "zombie_runner_a" : "zombie_runner_b";
-        else if (z.type == Game.Z_BRUTE) name = "zombie_brute";
-        else name = "zombie_spitter";
+        int zv = z.variant % 3;
+        if (zv < 0) zv = 0;
+        if (z.type == Game.Z_WALKER) name = "zombie_walker_v" + zv + ((((int) (timeSec * 7f + z.animPhase)) & 1) == 0 ? "_a" : "_b");
+        else if (z.type == Game.Z_RUNNER) name = "zombie_runner_v" + zv + ((((int) (timeSec * 11f + z.animPhase)) & 1) == 0 ? "_a" : "_b");
+        else if (z.type == Game.Z_BRUTE) name = "zombie_brute_v" + zv;
+        else name = "zombie_spitter_v" + zv;
         boolean moving = z.vx * z.vx + z.vy * z.vy > 0.01f;
         float bob = moving ? (float) Math.sin(timeSec * 9f + z.animPhase) * 1.2f : 0f;
         float lunge = z.attackAnim > 0f ? z.facing * z.attackAnim * 26f : 0f;
@@ -1103,7 +1163,8 @@ public class GameView extends View {
         int row = (int) (wy / Game.GRID);
         float cxw = col * Game.GRID + Game.GRID * 0.5f;
         float cyw = row * Game.GRID + Game.GRID * 0.5f;
-        if (cyw > worldH || cxw > Game.WORLD_W || cxw < Game.landMinX(cyw) + 4f) {
+        if (cyw > worldH || cxw > Game.WORLD_W || cxw < Game.landMinX(cyw) + 4f
+                || cxw > Game.landMaxX(cyw) - 4f) {
             game.say("这里不能建造");
             return;
         }

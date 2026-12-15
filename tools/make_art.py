@@ -473,6 +473,141 @@ def make_ruin(w, h, seed):
     return g_img(g)
 
 
+def make_villager(frame):
+    """更硬朗方正比例的村民（头不再圆鼓鼓，有肩、手臂、双腿）。"""
+    g = grid_new(14, 20)
+    # 方块头 + 平顶头发
+    g_fill(g, 4, 1, 9, 6, 'n')
+    g_fill(g, 4, 1, 9, 2, 'q')
+    g_fill(g, 3, 2, 3, 3, 'q'); g_fill(g, 10, 2, 10, 3, 'q')
+    g_fill(g, 4, 3, 4, 5, 'p')
+    g_px(g, 5, 4, 'e'); g_px(g, 8, 4, 'e')
+    g_px(g, 6, 6, 'p'); g_px(g, 7, 6, 'p')
+    g_fill(g, 5, 7, 8, 7, 'p')
+    # 躯干
+    g_fill(g, 4, 8, 9, 12, 'R')
+    g_fill(g, 9, 9, 9, 12, 'S')
+    g_fill(g, 5, 9, 6, 9, 'S')
+    g_fill(g, 4, 13, 9, 13, 'q')
+    g_px(g, 6, 13, 'r'); g_px(g, 7, 13, 'r')
+    if frame == 0:
+        g_fill(g, 2, 8, 3, 11, 'R'); g_fill(g, 2, 12, 3, 12, 'n')
+        g_fill(g, 10, 8, 11, 11, 'S'); g_fill(g, 10, 12, 11, 12, 'n')
+        g_fill(g, 4, 14, 5, 18, 'i'); g_fill(g, 8, 14, 9, 18, 'i')
+        g_fill(g, 4, 19, 5, 19, 'k'); g_fill(g, 8, 19, 9, 19, 'k')
+        g_fill(g, 5, 15, 5, 17, 'j'); g_fill(g, 8, 15, 8, 17, 'j')
+    else:
+        g_fill(g, 2, 9, 3, 11, 'R'); g_fill(g, 1, 12, 2, 12, 'n')
+        g_fill(g, 10, 8, 11, 10, 'S'); g_fill(g, 11, 11, 12, 11, 'n')
+        g_fill(g, 3, 14, 5, 18, 'i'); g_fill(g, 8, 14, 10, 18, 'i')
+        g_fill(g, 3, 19, 5, 19, 'k'); g_fill(g, 8, 19, 10, 19, 'k')
+        g_fill(g, 4, 15, 4, 17, 'j'); g_fill(g, 8, 15, 8, 17, 'j')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_soldier(frame):
+    """更硬朗的士兵：平顶铁盔、胸甲、盾、长剑、分开的双腿。"""
+    g = grid_new(16, 20)
+    # 铁盔
+    g_fill(g, 5, 0, 10, 0, 't')
+    g_fill(g, 4, 1, 11, 3, 't')
+    g_fill(g, 5, 1, 10, 1, 'u')
+    g_fill(g, 3, 3, 12, 3, 'v')
+    g_fill(g, 5, 4, 10, 6, 'n')
+    g_fill(g, 4, 4, 4, 6, 't'); g_fill(g, 11, 4, 11, 6, 't')
+    g_fill(g, 7, 3, 8, 6, 'v')
+    g_px(g, 5, 5, 'e'); g_px(g, 10, 5, 'e')
+    g_fill(g, 6, 7, 9, 7, 'p')
+    # 身体 + 蓝罩衫 + 胸甲
+    g_fill(g, 4, 8, 11, 13, 'w')
+    g_fill(g, 5, 9, 10, 12, 't')
+    g_fill(g, 6, 9, 9, 10, 'u')
+    g_fill(g, 5, 11, 10, 11, 'v')
+    g_fill(g, 4, 13, 11, 13, 'G')
+    g_fill(g, 7, 13, 8, 13, 'r')
+    # 右侧长剑
+    g_fill(g, 14, 3, 14, 10, 'A')
+    g_px(g, 14, 2, 'u'); g_px(g, 14, 3, 'W')
+    g_fill(g, 13, 10, 15, 10, 'r')
+    g_fill(g, 14, 11, 14, 12, 'G')
+    # 左臂 + 圆角方盾
+    g_fill(g, 2, 9, 3, 11, 'w'); g_fill(g, 2, 12, 3, 12, 'n')
+    g_fill(g, 0, 10, 0, 13, 'A') if False else None
+    g_fill(g, 1, 9, 1, 14, 't')
+    g_fill(g, 0, 11, 0, 13, 'A')
+    g_fill(g, 11, 9, 12, 11, 'u'); g_fill(g, 12, 12, 13, 12, 'n')
+    g_px(g, 2, 11, 'B'); g_px(g, 2, 12, 'B')
+    # 双腿
+    if frame == 0:
+        g_fill(g, 4, 14, 6, 18, 'x'); g_fill(g, 9, 14, 11, 18, 'x')
+        g_fill(g, 4, 19, 6, 19, 'k'); g_fill(g, 9, 19, 11, 19, 'k')
+    else:
+        g_fill(g, 3, 14, 5, 18, 'x'); g_fill(g, 9, 14, 12, 18, 'x')
+        g_fill(g, 3, 19, 5, 19, 'k'); g_fill(g, 9, 19, 12, 19, 'k')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_walker(frame):
+    """更硬朗的行尸：方下巴、烂牙、伸出的手臂、分开的破裤腿。"""
+    g = grid_new(16, 20)
+    g_fill(g, 4, 1, 11, 6, 'a')
+    g_fill(g, 5, 0, 7, 0, 'c'); g_px(g, 9, 0, 'c'); g_px(g, 10, 0, 'a')
+    g_fill(g, 5, 1, 10, 1, 'b')
+    g_fill(g, 11, 2, 11, 5, 'c')
+    g_fill(g, 5, 4, 5, 4, 'c'); g_px(g, 6, 4, 'd'); g_fill(g, 9, 4, 10, 4, 'c'); g_px(g, 9, 4, 'd')
+    g_fill(g, 6, 6, 10, 6, 'e')
+    g_px(g, 6, 6, 'W'); g_px(g, 8, 6, 'W'); g_px(g, 10, 6, 'W')
+    g_fill(g, 4, 7, 11, 7, 'c')
+    # 破上衣
+    g_fill(g, 3, 8, 12, 13, 't')
+    g_fill(g, 4, 8, 7, 9, 'g')
+    g_fill(g, 5, 12, 8, 13, 'c')
+    g_fill(g, 9, 9, 11, 13, 'h')
+    g_fill(g, 3, 13, 12, 13, 'h')
+    if frame == 0:
+        g_fill(g, 0, 10, 2, 11, 'a'); g_px(g, 0, 11, 'b'); g_fill(g, 2, 9, 3, 11, 't')
+        g_fill(g, 12, 9, 13, 13, 't'); g_fill(g, 12, 14, 13, 14, 'a')
+        g_fill(g, 4, 14, 6, 18, 'i'); g_fill(g, 9, 14, 11, 18, 'i')
+        g_fill(g, 4, 19, 6, 19, 'k'); g_fill(g, 9, 19, 11, 19, 'k')
+        g_fill(g, 10, 16, 10, 17, 'a')
+    else:
+        g_fill(g, 1, 11, 2, 12, 'a'); g_fill(g, 2, 10, 3, 12, 't')
+        g_fill(g, 12, 10, 13, 14, 't'); g_fill(g, 12, 15, 13, 15, 'a')
+        g_fill(g, 3, 14, 5, 18, 'i'); g_fill(g, 10, 14, 12, 18, 'i')
+        g_fill(g, 3, 19, 5, 19, 'k'); g_fill(g, 10, 19, 12, 19, 'k')
+        g_fill(g, 4, 16, 4, 17, 'a')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
+def make_runner(frame):
+    g = grid_new(16, 20)
+    g_fill(g, 4, 2, 11, 7, 'b')
+    g_fill(g, 5, 1, 8, 1, 'a'); g_px(g, 9, 1, 'c'); g_fill(g, 10, 2, 10, 2, 'c')
+    g_fill(g, 5, 2, 9, 2, 'b')
+    g_fill(g, 5, 5, 5, 5, 'c'); g_px(g, 6, 5, 'd'); g_px(g, 9, 5, 'd')
+    g_fill(g, 6, 7, 10, 7, 'e'); g_px(g, 7, 7, 'W'); g_px(g, 9, 7, 'W')
+    g_fill(g, 4, 8, 11, 8, 'c')
+    # 破红布
+    g_fill(g, 3, 9, 12, 13, 'l')
+    g_fill(g, 4, 9, 7, 10, 'm'); g_fill(g, 8, 12, 11, 13, 'm')
+    g_fill(g, 5, 12, 6, 13, 'c')
+    if frame == 0:
+        g_fill(g, 0, 9, 2, 10, 'b'); g_px(g, 0, 10, 'a'); g_fill(g, 2, 9, 3, 11, 'l')
+        g_fill(g, 12, 10, 13, 13, 'l'); g_fill(g, 12, 14, 13, 14, 'a')
+        g_fill(g, 3, 14, 5, 17, 'i'); g_fill(g, 7, 14, 8, 16, 'j'); g_fill(g, 10, 14, 12, 18, 'i')
+        g_fill(g, 3, 18, 5, 19, 'k'); g_fill(g, 10, 19, 12, 19, 'k')
+    else:
+        g_fill(g, 1, 10, 2, 11, 'b'); g_fill(g, 2, 9, 3, 11, 'l')
+        g_fill(g, 12, 9, 13, 13, 'l'); g_fill(g, 11, 14, 12, 14, 'a')
+        g_fill(g, 4, 14, 6, 18, 'i'); g_fill(g, 9, 14, 10, 16, 'j'); g_fill(g, 11, 15, 12, 18, 'i')
+        g_fill(g, 4, 19, 6, 19, 'k'); g_fill(g, 11, 18, 12, 19, 'k')
+    g_outline(g, 'o')
+    return g_img(g)
+
+
 def make_lumber_camp():
     g = grid_new(30, 24)
     # 后面的小棚屋：红瓦顶 + 木柱
@@ -1845,6 +1980,90 @@ def tile_bank_art(seed, frame):
     return img
 
 
+
+
+def recolor_file(src, dst, mapping):
+    """把已保存精灵里的若干颜色替换后另存（做服饰/肤色多样性变体）。"""
+    img = Image.open(os.path.join(OUT, src + ".png")).convert("RGBA")
+    px = img.load()
+    m = {}
+    for k, v in mapping.items():
+        m[tuple(k)] = tuple(v)
+    for y in range(img.height):
+        for x in range(img.width):
+            c = px[x, y]
+            if c[:3] in m:
+                r, g, b = m[c[:3]]
+                px[x, y] = (r, g, b, 255)
+    save(dst, img)
+    return img
+
+
+def make_variants():
+    # 人类：4 种服饰 + 4 种发色/肤色组合（按变体号一致）
+    shirt = [((74, 122, 168), (47, 79, 110)),
+             ((196, 150, 74), (142, 106, 50)),
+             ((95, 140, 80), (64, 102, 54)),
+             ((148, 86, 128), (104, 58, 92))]
+    hair = [(74, 51, 36), (36, 30, 28), (198, 164, 96), (140, 140, 140)]
+    skin = [((224, 176, 136), (196, 144, 106)),
+            ((196, 148, 112), (164, 118, 86)),
+            ((150, 106, 78), (118, 82, 60)),
+            ((236, 200, 170), (204, 164, 134))]
+    for v in range(4):
+        mp = {}
+        mp[shirt[v][0]] = shirt[v][0]; mp[shirt[v][1]] = shirt[v][1]
+        hair_orig = (74, 51, 36)
+        # 头发与肤色覆盖（保留原配色为 0 号）
+        if v > 0:
+            mp[hair_orig] = hair[v]
+        # 原 shirt 颜色统一按 v 号替换
+        if v > 0:
+            mp[(74, 122, 168)] = shirt[v][0]
+            mp[(47, 79, 110)] = shirt[v][1]
+            mp[(224, 176, 136)] = skin[v][0]
+            mp[(196, 144, 106)] = skin[v][1]
+        for suf in ("_a", "_b"):
+            recolor_file("villager" + suf, "villager_%d%s" % (v, suf), mp)
+    # 士兵：4 种盔甲/罩衫变体
+    armor = [((154, 167, 180), (199, 211, 221), (95, 106, 117)),
+             ((168, 124, 70), (208, 168, 102), (112, 80, 46)),
+             ((92, 102, 112), (136, 146, 156), (58, 66, 74)),
+             ((150, 160, 140), (192, 202, 178), (96, 106, 88))]
+    tunic = [((51, 85, 122), (36, 64, 94)),
+             ((142, 52, 52), (96, 34, 34)),
+             ((56, 112, 74), (36, 76, 48)),
+             ((96, 70, 130), (64, 44, 92))]
+    for v in range(4):
+        mp = {}
+        if v > 0:
+            mp[(154, 167, 180)] = armor[v][0]; mp[(199, 211, 221)] = armor[v][1]; mp[(95, 106, 117)] = armor[v][2]
+            mp[(51, 85, 122)] = tunic[v][0]; mp[(36, 64, 94)] = tunic[v][1]
+        for suf in ("_a", "_b"):
+            recolor_file("soldier" + suf, "soldier_%d%s" % (v, suf), mp)
+    # 僵尸：3 种肤色/衣服变体（行尸、疾行者、巨尸、喷吐者）
+    zskin = [((110, 160, 66), (158, 202, 98), (70, 112, 40)),
+             ((128, 158, 102), (168, 198, 142), (86, 112, 64)),
+             ((160, 156, 72), (200, 196, 112), (112, 108, 44))]
+    zcloth = [((74, 91, 120), (107, 127, 158), (52, 67, 92)),
+              ((124, 82, 66), (158, 112, 86), (88, 56, 44)),
+              ((86, 104, 72), (118, 138, 98), (58, 72, 48))]
+    zred = [((168, 50, 46), (122, 37, 32)),
+            ((168, 110, 40), (122, 78, 28)),
+            ((120, 70, 140), (84, 46, 100))]
+    for v in range(3):
+        mp = {}
+        if v > 0:
+            mp[(110, 160, 66)] = zskin[v][0]; mp[(158, 202, 98)] = zskin[v][1]; mp[(70, 112, 40)] = zskin[v][2]
+            mp[(74, 91, 120)] = zcloth[v][0]; mp[(107, 127, 158)] = zcloth[v][1]; mp[(52, 67, 92)] = zcloth[v][2]
+            mp[(168, 50, 46)] = zred[v][0]; mp[(122, 37, 32)] = zred[v][1]
+        for base, suffixes in [("zombie_walker", ["_a", "_b"]), ("zombie_runner", ["_a", "_b"]),
+                               ("zombie_brute", [""]), ("zombie_spitter", [""])]:
+            for suf in suffixes:
+                recolor_file(base + suf, base + "_v%d%s" % (v, suf), mp)
+
+
+
 def main():
     made = {}
 
@@ -1871,6 +2090,14 @@ def main():
         save(name, img)
 
     put_img("townhall", make_townhall2())
+    put_img("zombie_walker_a", make_walker(0))
+    put_img("zombie_walker_b", make_walker(1))
+    put_img("zombie_runner_a", make_runner(0))
+    put_img("zombie_runner_b", make_runner(1))
+    put_img("villager_a", make_villager(0))
+    put_img("villager_b", make_villager(1))
+    put_img("soldier_a", make_soldier(0))
+    put_img("soldier_b", make_soldier(1))
     put_img("tower", make_tower2())
     put("barracks", barracks)
     put("house", house)
@@ -1933,6 +2160,8 @@ def main():
         im = tile_bank_art(220 + i, i)
         save("tile_bank_%d" % i, im)
         tiles["bank%d" % i] = im
+
+    make_variants()
 
     # 预览：把所有素材按类别贴到一张大图上，放大 3 倍方便检查
     scale = 3
