@@ -418,9 +418,10 @@ public class Game {
         if (err != null) { say(err); return false; }
         awaitingMain = false;
         // 自动清理落点周围的小树、树苗和灌木，给市政厅腾地方
-        for (int i = trees.size() - 1; i >= 0; i--) if (dist(x, y, trees.get(i).x, trees.get(i).y) < 58f) trees.remove(i);
-        for (int i = decor.size() - 1; i >= 0; i--) if (dist(x, y, decor.get(i).x, decor.get(i).y) < 52f) decor.remove(i);
-        for (int i = berries.size() - 1; i >= 0; i--) if (dist(x, y, berries.get(i).x, berries.get(i).y) < 40f) berries.remove(i);
+        for (int i = trees.size() - 1; i >= 0; i--) if (dist(x, y, trees.get(i).x, trees.get(i).y) < 125f) trees.remove(i);
+        for (int i = decor.size() - 1; i >= 0; i--) if (dist(x, y, decor.get(i).x, decor.get(i).y) < 120f) decor.remove(i);
+        for (int i = berries.size() - 1; i >= 0; i--) if (dist(x, y, berries.get(i).x, berries.get(i).y) < 120f) berries.remove(i);
+        for (int i = seeds.size() - 1; i >= 0; i--) if (dist(x, y, seeds.get(i).x, seeds.get(i).y) < 120f) seeds.remove(i);
         Colony home = colonies.get(0);
         home.x = x; home.y = y;
         home.founded = true;
@@ -447,7 +448,7 @@ public class Game {
         int made = 0, tries = 0;
         while (made < 22 && tries++ < 300) {
             float ang = rng.nextFloat() * 6.2832f;
-            float rr = 110f + rng.nextFloat() * 290f;
+            float rr = 140f + rng.nextFloat() * 290f;
             float tx = x + (float) Math.cos(ang) * rr;
             float ty = y + (float) Math.sin(ang) * rr * 0.85f;
             if (!treeSpotOk(tx, ty)) continue;
@@ -457,7 +458,7 @@ public class Game {
         made = 0; tries = 0;
         while (made < 7 && tries++ < 200) {
             float ang = rng.nextFloat() * 6.2832f;
-            float rr = 60f + rng.nextFloat() * 240f;
+            float rr = 140f + rng.nextFloat() * 230f;
             float bx = x + (float) Math.cos(ang) * rr;
             float by = y + (float) Math.sin(ang) * rr * 0.85f;
             if (!berrySpotOk(bx, by)) continue;
@@ -1055,7 +1056,10 @@ public class Game {
             }
         }
         col.x = bx; col.y = by;
-        for (int i = trees.size() - 1; i >= 0; i--) if (dist(bx, by, trees.get(i).x, trees.get(i).y) < 46f) trees.remove(i);
+        for (int i = trees.size() - 1; i >= 0; i--) if (dist(bx, by, trees.get(i).x, trees.get(i).y) < 100f) trees.remove(i);
+        for (int i = decor.size() - 1; i >= 0; i--) if (dist(bx, by, decor.get(i).x, decor.get(i).y) < 100f) decor.remove(i);
+        for (int i = berries.size() - 1; i >= 0; i--) if (dist(bx, by, berries.get(i).x, berries.get(i).y) < 100f) berries.remove(i);
+        // 清除会挡住主建筑落点的树/装饰/浆果
         col.townHall = addBuildingRaw(TOWN_HALL, bx, by, 1f);
         // 新殖民地只带一座市政厅和最初几名拓荒者，之后慢慢建民居、农田、塔防
         for (int k = 0; k < 3; k++) spawnHuman(H_VILLAGER, col.townHall, bx + rng.nextFloat() * 40f - 20f, by + 12f + rng.nextFloat() * 10f);
@@ -1634,9 +1638,9 @@ public class Game {
                     sd.alive = false;
                     h.targetSeed = null;
                     float px = -1, py = -1;
-                    for (int i = 0; i < 20; i++) {
+                    for (int i = 0; i < 60; i++) {
                         float a = rng.nextFloat() * 6.2832f;
-                        float rr = 26f + rng.nextFloat() * 70f;
+                        float rr = 26f + rng.nextFloat() * 110f;
                         float xx = sd.x + (float) Math.cos(a) * rr;
                         float yy = sd.y + (float) Math.sin(a) * rr;
                         if (canPlantTree(xx, yy)) { px = xx; py = yy; break; }

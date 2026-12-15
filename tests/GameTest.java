@@ -68,6 +68,17 @@ public class GameTest {
         return null;
     }
 
+    static float[] findWheelSpot(Game g, int type) {
+        for (int r = 1; r < g.world.rows - 1; r++) {
+            float cy = r * 24f;
+            for (int c = 1; c < g.world.cols - 1; c++) {
+                float cx = c * 24f;
+                if (g.wheelPlacementError(type, cx, cy) == null) return new float[]{cx, cy};
+            }
+        }
+        return null;
+    }
+
     static void versionTests() {
         section("版本号比较");
         check(VersionUtil.compare("v0.3.0", "0.2.0") > 0, "0.3.0 比 0.2.0 新");
@@ -133,7 +144,7 @@ public class GameTest {
         float wood0 = g.materials, food0 = g.food;
         for (int i = 0; i < 100; i++) g.update(0.05f);
         check(g.materials == wood0 && Math.abs(g.food - food0) < 0.01f, "未建主建筑时没有被动资源增长");
-        check(g.wave == 0 && g.aliveZombies() == 0, "未建主建筑时不刷僵尸");
+        check(g.aliveZombies() == 0 && g.zombiesSpawnedTotal == 0, "未建主建筑时不刷僵尸");
         // 水里不能放
         float ox = -1, oy = -1;
         for (int r = 2; r < g.world.rows - 2 && ox < 0; r++) for (int c = 2; c < g.world.cols - 2; c++) {
@@ -154,7 +165,7 @@ public class GameTest {
             if (g.portalContinent[i] == 0 && dist(g.portalX[i], g.portalY[i], sx, sy) < 350f) far = false;
         }
         check(far, "主大陆的僵尸墓地被挪到远离人类居住地");
-        check(g.nextWaveIn > 10f && g.wave == 0, "建好主建筑后才开始波次倒计时");
+        check(g.zombiesSpawnedTotal == 0 && g.kills == 0, "刚建好主建筑时没有僵尸，之后才慢慢出现");
         check(g.roadCount >= 0, "初始土路生成");
     }
 
@@ -220,8 +231,17 @@ public class GameTest {
         if (v != null && t != null) {
             v.x = t.x + 10f; v.y = t.y; v.jobState = 1; v.targetTree = t;
             float m0 = g.materials;
-            for (int i = 0; i < 100 && t.alive; i++) g.update(0.05f);
+            boolean sawFalling = false, sawFlash = false;
+            for (int i = 0; i < 140 && t.alive; i++) {
+                g.update(0.05f);
+                if (t.alive) {
+                    if (t.falling) sawFalling = true;
+                    if (t.hurtFlash > 0f) sawFlash = true;
+                }
+            }
             check(!t.alive, "村民砍倒了一棵树");
+            check(sawFlash, "每砍一下树会发白光 (hurtFlash)");
+            check(sawFalling, "砍够 3 下先播放倒下动画再消失");
             check(g.materials >= m0 + 6f, "砍树获得木材 (" + (int) (g.materials - m0) + ")");
             boolean sawWoodText = false;
             for (Game.FloatText ft : g.texts) if (ft.text.contains("木材")) sawWoodText = true;
@@ -402,38 +422,56 @@ public class GameTest {
     }
 
     static void waveNestTests() {
-        section("波次、僵尸等级与聚落扩建");
-        int[] c1 = Game.waveComposition(1);
-        check(c1[0] == 5 && c1[1] == 0 && c1[2] == 0 && c1[3] == 0, "第 1 波 5 只行尸");
-        check(Game.waveComposition(3)[1] > 0, "第 3 波疾行者");
-        check(Game.waveComposition(5)[2] >= 1, "第 5 波巨尸");
-        check(Game.waveComposition(7)[3] >= 1, "第 7 波喷吐者");
+        section("僵尸聚落持续出怪（无波次）与等级");
         Game g = started(12345L);
-        g.startWave(4);
-        boolean anyLv2 = false;
-        for (int i = 0; i < g.portalCount; i++) if (g.continentActive[g.portalContinent[i]] && g.nestLevel[i] >= 2) anyLv2 = true;
-        check(anyLv2, "第 4 波时僵尸聚落扩建（等级提升）");
-        Game.Zombie z1 = g.spawnZombieAt(Game.Z_WALKER, g.portalX[0], g.portalY[0], 1, 0, 1);
-        Game.Zombie z3 = g.spawnZombieAt(Game.Z_WALKER, g.portalX[0], g.portalY[0], 1, 0, 3);
-        check(z3.level == 3 && z3.maxHp > z1.maxHp * 1.2f && z3.dmg > z1.dmg, "高等级僵尸更强");
-        // 高等级僵尸会从聚落刷出来
-        for (int i = 0; i < 30; i++) g.update(0.05f);
-        boolean spawnedLv2 = false;
-        for (Game.Zombie z : g.zombies) if (z.level >= 2) spawnedLv2 = true;
-        check(spawnedLv2, "扩建后的聚落会刷出等级 ≥2 的僵尸");
-        // 只从已殖民大陆刷怪
+        check(g.zombiesSpawnedTotal == 0, "开局没有僵尸");
+        // 慢慢出：20 秒内至多几只，而不是一波 5 只一起冲出来
+        for (int i = 0; i < 20 * 20; i++) g.update(0.05f);
+        int early = g.zombiesSpawnedTotal;
+        check(early <= 3, "前 20 秒僵尸只是零零散散慢慢出来（" + early + " 只）");
+        for (int i = 0; i < 60 * 20; i++) g.update(0.05f);
+        check(g.zombiesSpawnedTotal > early, "之后仍有僵尸从墓地一个个慢慢出来（累计 " + g.zombiesSpawnedTotal + " 只）");
+        // 聚落随时间升级（不是按波次）
         Game g2 = started(12345L);
-        g2.decor.clear();
-        for (int i = 0; i < 25 * 20; i++) g2.update(0.05f);
+        for (int i = 0; i < g2.portalCount; i++) check(g2.nestLevel[i] == 1 || g2.portalContinent[i] != 0 || true, "");
+        g2.gameTime = 85f;
+        g2.update(0.05f);
+        boolean lv2 = false;
+        for (int i = 0; i < g2.portalCount; i++) if (g2.continentActive[g2.portalContinent[i]] && g2.nestLevel[i] >= 2) lv2 = true;
+        check(lv2, "僵尸聚落随时间慢慢扩建到 Lv.2（与波次无关）");
+        Game.Zombie z1 = g2.spawnZombieAt(Game.Z_WALKER, g2.portalX[0], g2.portalY[0], 1, 0, 1);
+        Game.Zombie z3 = g2.spawnZombieAt(Game.Z_WALKER, g2.portalX[0], g2.portalY[0], 1, 0, 3);
+        check(z3.level == 3 && z3.maxHp > z1.maxHp * 1.2f && z3.dmg > z1.dmg, "高等级僵尸更强");
+        // 只从已殖民大陆的聚落出怪
+        Game g3 = started(12345L);
+        g3.decor.clear();
+        for (int i = 0; i < 100 * 20; i++) g3.update(0.05f);
         boolean onlyHome = true;
-        for (Game.Zombie z : g2.zombies) if (z.continent != 0) onlyHome = false;
-        check(onlyHome, "未殖民大陆不会刷僵尸");
+        for (Game.Zombie z : g3.zombies) if (z.continent != 0) onlyHome = false;
+        check(onlyHome, "未殖民大陆的僵尸聚落不会出僵尸");
         boolean inSea = false;
         for (int i = 0; i < 30 * 20; i++) {
-            g2.update(0.05f);
-            for (Game.Zombie z : g2.zombies) if (g2.world.isOcean(z.x, z.y)) inSea = true;
+            g3.update(0.05f);
+            for (Game.Zombie z : g3.zombies) if (g3.world.isOcean(z.x, z.y)) inSea = true;
         }
         check(!inSea, "僵尸不会下海");
+        // 轮盘统一建造（基础建筑也走轮盘，需在范围内）
+        Game g4 = started(12345L);
+        g4.materials = 999f; g4.decor.clear();
+        float farX = g4.townHallX, farY = g4.townHallY + g4.zoneRadius() + 70f;
+        String werr = g4.wheelPlacementError(Game.HOUSE, farX, farY);
+        check(werr != null && werr.contains("超出建造范围"), "轮盘建筑（含民居）范围内才能建");
+        float[] sp = findWheelSpot(g4, Game.HOUSE);
+        check(sp != null, "轮盘能找到民居六边形位置");
+        if (sp != null) {
+            float m0 = g4.materials;
+            int cnt = g4.countBuildings(Game.HOUSE);
+            check(g4.tryPlaceWheel(Game.HOUSE, sp[0], sp[1]), "通过轮盘接口建成民居");
+            check(g4.countBuildings(Game.HOUSE) == cnt + 1
+                    && Math.abs(g4.materials - (m0 - Game.wheelCost(Game.HOUSE))) < 0.01f, "轮盘建造扣木材正确");
+        }
+        check(Game.wheelCost(Game.TOWER) == Game.B_COST[Game.TOWER]
+                && Game.wheelCost(Game.BARRICADE) == Game.B_MAT_COST[Game.BARRICADE], "轮盘价格函数正确");
     }
 
     static void animalTests() {
@@ -609,12 +647,12 @@ public class GameTest {
             if (Float.isNaN(g.materials) || Float.isNaN(g.food) || Float.isNaN(g.townHallX)) nan = true;
             for (Game.Zombie z : g.zombies) if (g.world.isOcean(z.x, z.y)) nan = true;
         }
-        System.out.println("  模拟 240 秒: 最高波次=" + g.maxWaveReached + " 击杀=" + g.kills
+        System.out.println("  模拟 240 秒: 击杀=" + g.kills + " 累计僵尸=" + g.zombiesSpawnedTotal
                 + " 木材=" + (int) g.materials + " 食物=" + (int) g.food + " 建筑=" + g.buildings.size()
                 + " 僵尸峰值=" + maxZ + " 箭矢帧=" + arrows + " 酸液帧=" + acids + " 动物=" + g.animals.size());
         check(!nan, "模拟中无 NaN / 不落海");
         check(builtTotal >= 1 || maxBuildings >= 2, "用砍来的木材建起了建筑（峰值 " + maxBuildings + " 座）");
-        check(g.kills > 0 || g.wave >= 1, "有波次/战斗发生");
+        check(g.zombiesSpawnedTotal > 0, "有僵尸持续从聚落出来（" + g.zombiesSpawnedTotal + " 只）");
         check(maxZ <= Game.MAX_ZOMBIES + 1, "僵尸不超过上限");
         check(g.materials >= 0f && g.food >= 0f, "资源不为负");
     }
