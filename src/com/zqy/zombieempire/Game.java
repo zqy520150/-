@@ -761,8 +761,7 @@ public class Game {
         }
         col.x = bx; col.y = by;
         col.townHall = addBuildingRaw(TOWN_HALL, bx, by, 1f);
-        addInitialNear(HOUSE, col, 60f, 120f, 1);
-        addInitialNear(TOWER, col, 70f, 130f, 1);
+        // 新殖民地只带一座市政厅和最初几名拓荒者，之后慢慢建民居、农田、塔防
         for (int k = 0; k < 3; k++) spawnHuman(H_VILLAGER, col.townHall, bx + rng.nextFloat() * 40f - 20f, by + 12f + rng.nextFloat() * 10f);
         spawnHuman(H_SOLDIER, col.townHall, bx + rng.nextFloat() * 30f - 15f, by + 18f);
         // 新殖民地前的小路

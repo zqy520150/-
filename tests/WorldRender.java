@@ -39,8 +39,9 @@ public class WorldRender {
         }
         // 殖民地（金框）与墓地（紫框）
         g.setStroke(new BasicStroke(2f));
-        for (int c = 0; c < World.CONTINENTS; c++) {
-            int cc = (int) (w.siteX[c] / World.TILE), rr = (int) (w.siteY[c] / World.TILE);
+        // 只有初始的主大陆上有 1 座人类根据地（其余大陆是荒野，等待远征殖民）
+        {
+            int cc = (int) (w.siteX[0] / World.TILE), rr = (int) (w.siteY[0] / World.TILE);
             g.setColor(new Color(255, 215, 90));
             g.drawRect(cc * ts - 7, rr * ts - 7, 14, 14);
             BufferedImage th = ImageIO.read(new File("assets/sprites/townhall.png"));
