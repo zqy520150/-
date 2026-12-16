@@ -2,12 +2,14 @@ package com.zqy.zombieempire;
 
 import java.util.ArrayList;
 import java.util.Random;
+import java.io.Serializable;
 
 /**
  * 《僵尸与帝国》v0.2 引擎：多大陆大世界、海洋/河流地形、人类与僵尸、动物、食物、畜牧、远征殖民。
  * 纯 Java，不依赖 Android。
  */
-public class Game {
+public class Game implements Serializable {
+    private static final long serialVersionUID = 1L;
 
     // ================== 建筑 ==================
     public static final int TOWN_HALL = 0, TOWER = 1, BARRACKS = 2, HOUSE = 3, FARM = 4,
@@ -40,8 +42,10 @@ public class Game {
     public static final String[] ERA_NAMES = {"旧石器时代", "新石器时代", "青铜时代", "铁器时代"};
     public static final String[] ERA_TOOLS = {"打制石器", "磨制石器", "青铜器", "铁器"};
     public static final float[] ERA_TOOL_MUL = {1.0f, 1.15f, 1.32f, 1.52f};
-    public static final int[] ERA_POP_REQ = {0, 10, 14, 20};
-    public static final int[] ERA_HOUSE_REQ = {0, 4, 6, 8};
+    public static final int[] ERA_POP_REQ = {0, 12, 18, 24};
+    public static final int[] ERA_HOUSE_REQ = {0, 4, 7, 10};
+    /** 进入下个时代还必须领悟的科技（文明阶段由科技树带领） */
+    public static final int[] ERA_TECH_REQ = {-1, 3, 6, 8}; // TECH_GRIND_STONE / TECH_BRONZE / TECH_IRON
     // ================== 人类文明科技树 ==================
     public static final int TECH_STONE_BLADE = 0, TECH_FIRE = 1, TECH_WOOD_SPEAR = 2,
             TECH_GRIND_STONE = 3, TECH_FARMING = 4, TECH_KNOT = 5,
@@ -51,11 +55,11 @@ public class Game {
             "尖锐石块", "火种", "木柄长矛", "磨制石器", "农耕", "结绳记事",
             "青铜冶炼", "文字", "铁器冶炼"};
     /** 所属时代（旧石器0/新石器1/青铜2/铁器3） */
-    public static final int[] TECH_ERA = {0, 0, 0, 1, 1, 1, 2, 2, 3};
+    public static final int[] TECH_ERA = {0, 0, 0, 0, 1, 1, 1, 2, 2};
     public static final int[] TECH_PREREQ = {-1, 0, 1, 2, 3, 4, 5, 6, 7};
     /** >0 = 靠时间慢慢领悟（秒）；0 = 需要学宫里的科研人员积累研究点 */
-    public static final float[] TECH_AUTO_TIME = {0f, 50f, 70f, 80f, 80f, 80f, 0f, 0f, 0f};
-    public static final float[] TECH_RESEARCH_COST = {0f, 0f, 0f, 0f, 0f, 0f, 12f, 10f, 18f};
+    public static final float[] TECH_AUTO_TIME = {0f, 55f, 75f, 95f, 90f, 100f, 0f, 0f, 0f};
+    public static final float[] TECH_RESEARCH_COST = {0f, 0f, 0f, 0f, 0f, 0f, 24f, 18f, 36f};
     public static final String[] TECH_DESC = {
             "敲击石块做出锋利石片：旧石器时代的唯一武器",
             "学会保留火种与熟食，部落开始更快发展",
@@ -72,7 +76,7 @@ public class Game {
     public static final String[] ERA_RESEARCHER_NAMES = {"长老", "巫祝", "史官", "学者"};
     public static final String[] ERA_STUDY_TOOLS = {"刻痕石片", "结绳", "竹简刻刀", "笔墨纸砚"};
     public static final String[] ERA_SOLDIER_ARMOR = {"兽皮衣", "麻布衣", "青铜甲", "铁甲"};
-    public static final float SCHOLAR_RESEARCH_PER_SEC = 0.35f;
+    public static final float SCHOLAR_RESEARCH_PER_SEC = 0.25f;
 
     // ================== 僵尸 ==================
     public static final int Z_WALKER = 0, Z_RUNNER = 1, Z_BRUTE = 2, Z_SPITTER = 3;
@@ -126,7 +130,7 @@ public class Game {
     public static final float EXPEDITION_MATERIALS = 50f, EXPEDITION_FOOD = 30f;
 
     // ================== 实体 ==================
-    public static class Building {
+    public static class Building implements Serializable {
         public int type;
         public float x, y;
         public float hp, maxHp;
@@ -140,7 +144,7 @@ public class Game {
     }
 
     /** 可砍伐的树（grow 到 TREE_GROW_TIME 成材；树苗靠村民捡种子种下） */
-    public static class Tree {
+    public static class Tree implements Serializable {
         public float x, y;
         public float grow;       // 生长进度（秒），成材为 TREE_GROW_TIME
         public boolean big, alive = true;
@@ -153,13 +157,13 @@ public class Game {
     }
 
     /** 掉在地上的种子，村民会捡走并种成树苗 */
-    public static class Seed {
+    public static class Seed implements Serializable {
         public float x, y;
         public boolean alive = true;
         public float avoidUntil;
     }
 
-    public static class Zombie {
+    public static class Zombie implements Serializable {
         public int type, variant, continent, level = 1;
         public float x, y, hp, maxHp;
         public float homeX, homeY;
@@ -172,7 +176,7 @@ public class Game {
         public boolean alive = true;
     }
 
-    public static class Human {
+    public static class Human implements Serializable {
         public int type, variant, continent;
         public float x, y, hp, maxHp;
         public float speed, dmg, attackRange, attackInterval, cooldown;
@@ -199,14 +203,14 @@ public class Game {
     }
 
     /** 野果丛：村民采浆果获取食物，过一会儿会重新结果 */
-    public static class Berry {
+    public static class Berry implements Serializable {
         public float x, y;
         public float regen = 0f;
         public boolean alive = true;
         public float avoidUntil;
     }
 
-    public static class Animal {
+    public static class Animal implements Serializable {
         public int type, variant, continent;
         public boolean fleeing;
         public float faceHold;
@@ -218,7 +222,7 @@ public class Game {
         public float homeX, homeY;
     }
 
-    public static class Projectile {
+    public static class Projectile implements Serializable {
         public int kind;
         public float x, y, speed, dmg, angle, tx, ty;
         public Zombie targetZ;
@@ -226,42 +230,42 @@ public class Game {
         public boolean done;
     }
 
-    public static class Decor {
+    public static class Decor implements Serializable {
         public int type;
         public float x, y, radius;
     }
 
-    public static class Decal {
+    public static class Decal implements Serializable {
         public int kind, ruinType;
         public float x, y, life, maxLife, rotation, scale = 1f;
     }
 
-    public static class Particle {
+    public static class Particle implements Serializable {
         public int kind;
         public float x, y, vx, vy, life, maxLife, size;
     }
 
-    public static class FloatText {
+    public static class FloatText implements Serializable {
         public float x, y, life;
         public String text;
         public int style; // 0 金币，1 提示，2 食物
     }
 
-    public static class Ship {
+    public static class Ship implements Serializable {
         public float x, y, tx, ty, speed;
         public float angle;
         public int targetContinent;
         public boolean alive = true;
     }
 
-    public static class Colony {
+    public static class Colony implements Serializable {
         public int continent;
         public float x, y;
         public boolean founded;
         public Building townHall;
     }
 
-    private static class PendingInfect { float x, y, delay; }
+    private static class PendingInfect implements Serializable { float x, y, delay; }
 
     // ================== 状态 ==================
     public final World world;
@@ -290,6 +294,14 @@ public class Game {
     public float weatherTime;
     public int weatherDay = -1;
     public int weatherOrdinaryCount, weatherDangerCount;
+    // 每个时代不同的危机
+    public static final int CRISIS_NONE = 0, CRISIS_COLD = 1, CRISIS_FLOOD = 2,
+            CRISIS_DROUGHT = 3, CRISIS_HORDE = 4;
+    public static final String[] CRISIS_NAMES = {"平静", "寒潮", "洪水", "旱灾", "尸潮"};
+    public static final float CRISIS_FIRST_DELAY = 90f, CRISIS_INTERVAL = 210f, CRISIS_DURATION = 40f;
+    public int crisisKind = CRISIS_NONE;
+    public float crisisTime, crisisCooldown = CRISIS_FIRST_DELAY;
+    public int crisisCount, crisisSurvived;
     public boolean townHallDestroyed;
     public float townHallX, townHallY;
     public String message = "";
@@ -394,7 +406,7 @@ public class Game {
         return false;
     }
 
-    public float foodConsumptionPerSec() { return population() * 0.06f; }
+    public float foodConsumptionPerSec() { return population() * 0.06f * crisisFoodMul(); }
 
     /** 砍倒一棵成材树能得到的木材（受时代工具与伐木场加成） */
     public int woodPerTree() {
@@ -419,7 +431,7 @@ public class Game {
     public float humanSpeedMul(float x, float y) {
         float m = world.landSpeedFactor(x, y);
         if (onRoadCell(x, y)) m *= ROAD_SPEED;
-        return m;
+        return m * crisisMoveMul();
     }
 
     public boolean isWildAnimalAlive() {
@@ -483,6 +495,93 @@ public class Game {
         if (weatherTime > 0f) {
             weatherTime -= dt;
             if (weatherTime <= 0f) { weatherTime = 0f; weatherKind = WEATHER_NONE; }
+        }
+    }
+
+    // ================== 各时代危机 ==================
+    public float crisisFoodMul() {
+        if (crisisKind == CRISIS_COLD) return 1.5f;
+        if (crisisKind == CRISIS_FLOOD) return 1.12f;
+        if (crisisKind == CRISIS_DROUGHT) return 1.22f;
+        return 1f;
+    }
+
+    public float crisisHarvestMul() {
+        if (crisisKind == CRISIS_COLD) return 0.85f;
+        if (crisisKind == CRISIS_FLOOD) return 0.5f;
+        if (crisisKind == CRISIS_DROUGHT) return 0.72f;
+        return 1f;
+    }
+
+    public float crisisMoveMul() { return crisisKind == CRISIS_FLOOD ? 0.85f : 1f; }
+
+    /** 浆果 regener 倒计时倍率（<1 表示结果更慢） */
+    public float crisisBerryRegenMul() {
+        return (crisisKind == CRISIS_COLD || crisisKind == CRISIS_DROUGHT) ? 0.55f : 1f;
+    }
+
+    public static int crisisKindForEra(int era) {
+        if (era <= 0) return CRISIS_COLD;
+        if (era == 1) return CRISIS_FLOOD;
+        if (era == 2) return CRISIS_DROUGHT;
+        return CRISIS_HORDE;
+    }
+
+    public String crisisDesc() {
+        switch (crisisKind) {
+            case CRISIS_COLD: return "食物消耗 ×1.5、收获减少、浆果结果变慢，注意囤粮";
+            case CRISIS_FLOOD: return "农田/牧场减产一半、行动变慢";
+            case CRISIS_DROUGHT: return "农田/牧场减产、浆果恢复变慢";
+            case CRISIS_HORDE: return "一群僵尸扑向殖民地，让士兵和箭塔迎战！";
+            default: return "";
+        }
+    }
+
+    private void updateCrisis(float dt) {
+        if (crisisKind != CRISIS_NONE) {
+            crisisTime -= dt;
+            if (crisisTime <= 0f) endCrisis();
+            return;
+        }
+        crisisCooldown -= dt;
+        if (crisisCooldown <= 0f) startCrisis();
+    }
+
+    private void startCrisis() {
+        if (awaitingMain) { crisisCooldown = 20f; return; }
+        crisisKind = crisisKindForEra(era);
+        crisisTime = CRISIS_DURATION + rng.nextFloat() * 8f;
+        crisisCount++;
+        if (crisisKind == CRISIS_HORDE) spawnHordeCrisis();
+        say("危机降临：" + CRISIS_NAMES[crisisKind] + "！" + crisisDesc());
+        messageTime = 4.4f;
+    }
+
+    private void endCrisis() {
+        if (crisisKind == CRISIS_NONE) return;
+        String nm = CRISIS_NAMES[crisisKind];
+        crisisKind = CRISIS_NONE;
+        crisisTime = 0f;
+        crisisSurvived++;
+        crisisCooldown = CRISIS_INTERVAL + rng.nextFloat() * 60f;
+        researchPoints += 1f;
+        if (!awaitingMain) say("度过了" + nm + "，文明从中获得 1 研究点。");
+    }
+
+    /** 铁器时代尸潮：在殖民地附近生成一小队僵尸（在哨位防御范围内，可被士兵/箭塔迎战） */
+    private void spawnHordeCrisis() {
+        int count = 6;
+        int made = 0;
+        for (int attempt = 0; attempt < 160 && made < count; attempt++) {
+            float ang = rng.nextFloat() * 6.2832f;
+            float rr = (attempt < 100 ? 130f : 70f) + rng.nextFloat() * 70f;
+            float px = clamp(townHallX + (float) Math.cos(ang) * rr, 20f, worldW - 20f);
+            float py = clamp(townHallY + (float) Math.sin(ang) * rr * 0.8f, 20f, worldH - 20f);
+            if (world.continentAt(px, py) != 0) continue;
+            if (!world.isWalkable(px, py) || world.isOcean(px, py)) continue;
+            int type = made == 0 ? Z_BRUTE : (made <= 2 ? Z_RUNNER : Z_WALKER);
+            spawnZombieAt(type, px, py, 1, 0, 2);
+            made++;
         }
     }
 
@@ -617,6 +716,8 @@ public class Game {
         researchPoints = 0f;
         weatherKind = WEATHER_NONE; weatherTime = 0f; weatherDay = -1;
         weatherOrdinaryCount = 0; weatherDangerCount = 0;
+        crisisKind = CRISIS_NONE; crisisTime = 0f; crisisCooldown = CRISIS_FIRST_DELAY;
+        crisisCount = 0; crisisSurvived = 0;
 
         portalCount = world.portalCount;
         for (int i = 0; i < portalCount && i < portalX.length; i++) {
@@ -1003,7 +1104,7 @@ public class Game {
     private void updateBerries(float dt) {
         for (int i = 0; i < berries.size(); i++) {
             Berry b = berries.get(i);
-            if (b.regen > 0f) b.regen -= dt;
+            if (b.regen > 0f) b.regen -= dt * crisisBerryRegenMul();
         }
     }
 
@@ -1687,6 +1788,7 @@ public class Game {
             say("食物不足：村民会放下砍树先去农田/牧场收获，人口增长与征兵暂停");
         }
         checkEraAdvance();
+        updateCrisis(dt);
         int scholars = countHumans(H_SCHOLAR);
         if (scholars > 0) {
             researchPoints += scholars * SCHOLAR_RESEARCH_PER_SEC * researchRateMul() * dt;
@@ -1711,10 +1813,13 @@ public class Game {
 
     private void checkEraAdvance() {
         while (era + 1 < ERA_NAMES.length && population() >= ERA_POP_REQ[era + 1]
-                && houseCount() >= ERA_HOUSE_REQ[era + 1]) {
+                && houseCount() >= ERA_HOUSE_REQ[era + 1]
+                && hasTech(ERA_TECH_REQ[era + 1])) {
             era++;
-            say("进入" + ERA_NAMES[era] + "！工具升级为" + ERA_TOOLS[era] + "，战斗与采集效率提高");
-            messageTime = 3.4f;
+            say("进入" + ERA_NAMES[era] + "！工具升级为" + ERA_TOOLS[era] + "，新的时代危机也在路上……");
+            messageTime = 4f;
+            // 新时代尽快迎来属于这个时代的危机
+            if (crisisKind == CRISIS_NONE) crisisCooldown = Math.min(crisisCooldown, 10f);
             addDust(townHallX, townHallY - 20f, 8);
             for (int i = 0; i < 5; i++) addParticle(PART_SPARK, townHallX + rng.nextFloat() * 60f - 30f,
                     townHallY - 40f - rng.nextFloat() * 30f, rng.nextFloat() * 10f - 5f, -14f);
@@ -2282,8 +2387,8 @@ public class Game {
                 if (b == null || !b.alive) { h.jobState = 0; break; }
                 h.workTimer -= dt;
                 if (h.workTimer <= 0f) {
-                    float gain = (b.type == RANCH ? 3f : 4f) * toolMul()
-                            + (hasTech(TECH_FARMING) ? 1f : 0f);
+                    float gain = ((b.type == RANCH ? 3f : 4f) * toolMul()
+                            + (hasTech(TECH_FARMING) ? 1f : 0f)) * crisisHarvestMul();
                     food += gain;
                     if (food > 99999f) food = 99999f;
                     FloatText ft = new FloatText();

@@ -3,12 +3,14 @@ package com.zqy.zombieempire;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Random;
+import java.io.Serializable;
 
 /**
  * 大世界：海洋环绕的多块大陆、多样地貌、发源于内陆并汇入大海的河流。
  * 纯 Java，不依赖 Android，便于测试。地形按 TILE=24 世界单位的网格存储。
  */
-public class World {
+public class World implements Serializable {
+    private static final long serialVersionUID = 1L;
     public static final float TILE = 24f;
     public static final int COLS = 320, ROWS = 200;
     public static final float WIDTH = COLS * TILE, HEIGHT = ROWS * TILE;
