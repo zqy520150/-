@@ -5,11 +5,13 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.view.MotionEvent;
@@ -105,6 +107,7 @@ public class GameView extends View {
     private final RectF observeRect = new RectF();
     private final Path eyePath = new Path();
     private boolean observeMode = false;
+    private float observeHintTime = 0f;
     private Game.Building obsBuilding;
     private Game.Human obsHuman;
     private Game.Zombie obsZombie;
@@ -198,7 +201,7 @@ public class GameView extends View {
             "tile_deep_0", "tile_deep_1", "tile_ocean_0", "tile_ocean_1",
             "tile_shallow_0", "tile_shallow_1", "tile_river_0", "tile_river_1",
             "tile_beach_0", "tile_beach_1", "tile_forest_0", "tile_forest_1",
-            "tile_rock_0", "tile_rock_1", "tile_bridge_0", "tile_bridge_1"};
+            "tile_rock_0", "tile_rock_1", "tile_rock_2", "tile_rock_3", "tile_bridge_0", "tile_bridge_1"};
 
     private static final String[] HUMAN_SPRITES = buildHumanSpriteNames();
     private static String[] buildHumanSpriteNames() {
@@ -234,12 +237,14 @@ public class GameView extends View {
     private static final int C_WOOD = 0xFFE8D3A8;
     private static final int C_FOOD = 0xFFF2B57A;
     private static final String ANNOUNCEMENT =
-            "1. 新增开始界面与自动存档：退到后台或划掉 App 都不会再清空进度；可以继续游戏或开新世界。\n"
-            + "2. 全图总览：小地图下新增「全」按钮；也可以一直点「−」或双指捏合缩放到全图。\n"
-            + "3. 文明阶段由科技树带领：旧石器→新石器需领悟磨制石器；青铜需青铜冶炼；铁器需铁器冶炼。早期科技随时间领悟，后期需建长老棚/祭坛/学宫/书院，由长老/巫祝/史官/学者积累研究点。\n"
-            + "4. 每个时代有不同危机：旧石器·寒潮、新石器·洪水、青铜·旱灾、铁器·尸潮；危机结束获得研究点，不会导致游戏失败。\n"
-            + "5. 观察者模式：点角色弹出立绘与物品栏，点建筑看真实数据；左上科技进度可查看完整科技树。\n"
-            + "6. 单块类地球大陆：四周海、内陆有河；山岩是竖向障碍不能走；僵尸在聚落附近游荡；每 24 分钟一个 24 小时昼夜轮回，有星空/暖黄晨昏与罕见自然现象。";
+            "v0.8.0 更新：\n"
+            + "1. 取消集结点：士兵只在兵营/市政厅附近巡逻守备，点地面不再集结。\n"
+            + "2. 僵尸重做：认得自己的聚落；Lv1-2 游荡/追击，Lv3-4 巡逻/绕障/回巢报信，Lv5-6 组队夜袭、优先拆箭塔兵营、重伤撤退、聚落遇袭回防。聚落分墓地(出怪)/骨塔(守卫)/图腾(升级)，可被侦察、攻打、清理。\n"
+            + "3. 观察者模式修复：点空白立即清除选中并收起面板；教程只在进入时短暂提示。\n"
+            + "4. 群山重画：崎岖不规则山脊、前坡亮脊与阴影，不再是方格灰墙。\n"
+            + "5. 种子减量并会过期，地面不再铺满种子；树木成长放慢到约 60 秒；砍树基础 4 木材、每座伐木场 +1（最多 2 座）。\n"
+            + "6. 难度只加三项：定时尸潮夜袭（提前倒计时预警）、资源维护费（士兵/猎人/学者多吃粮、建筑维护与受损木材维修）；危机动真格并有专属特效：寒潮飘雪结霜、洪水暴雨涨水、旱灾热浪龟裂、尸潮红色警报。没防住会被拆建筑、感染村民，但都可以重建。\n"
+            + "7. 重做开始界面并整体打磨 HUD/按钮；版本与说明收进设置/关于。";
 
     public GameView(Context context) {
         super(context);
@@ -449,6 +454,7 @@ public class GameView extends View {
         if (!isGamePaused()) {
             game.update(dt);
             timeSec += dt;
+            if (observeHintTime > 0f) observeHintTime = Math.max(0f, observeHintTime - dt);
             if (game.focusPending) {
                 camX = game.focusX; camY = game.focusY;
                 game.focusPending = false;
@@ -481,7 +487,7 @@ public class GameView extends View {
             case World.RIVER: name = "tile_river_" + (variant & 1); break;
             case World.BEACH: name = "tile_beach_" + (variant & 1); break;
             case World.FOREST: name = "tile_forest_" + (variant & 1); break;
-            case World.ROCK: name = "tile_rock_" + (variant & 1); break;
+            case World.ROCK: name = "tile_rock_" + (Math.abs(variant) & 3); break;
             case World.BRIDGE: name = "tile_bridge_" + (variant & 1); break;
             default: name = "tile_grass_" + (Math.abs(variant) % 5); break;
         }
@@ -502,6 +508,16 @@ public class GameView extends View {
                 minimapBmp.setPixel(c, r, World.terrainColor(t));
                 int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
                 Bitmap b = tileBitmap(t, v);
+                if (t == World.ROCK) {
+                    // 山体用不规则山脊贴图叠在草地/林地底上，不再是方格灰墙
+                    String baseName = hash01(c * 11 + 1, r * 5 + 3) < 0.35f
+                            ? ("tile_forest_" + ((c + r) & 1)) : ("tile_grass_" + (Math.abs(c * 3 + r) % 5));
+                    Bitmap base = sprites.get(baseName);
+                    if (base != null) {
+                        dstRect.set(c * OVERVIEW_PX, r * OVERVIEW_PX, (c + 1) * OVERVIEW_PX, (r + 1) * OVERVIEW_PX);
+                        oc.drawBitmap(base, null, dstRect, pix);
+                    }
+                }
                 if (b != null) {
                     dstRect.set(c * OVERVIEW_PX, r * OVERVIEW_PX, (c + 1) * OVERVIEW_PX, (r + 1) * OVERVIEW_PX);
                     oc.drawBitmap(b, null, dstRect, pix);
@@ -536,6 +552,17 @@ public class GameView extends View {
                     b = tileBitmap(t, v);
                 }
                 if (b == null) continue;
+                if (t == World.ROCK && !(game != null && game.onRoadCell((c + 0.5f) * World.TILE, (r + 0.5f) * World.TILE))) {
+                    String baseName = hash01(c * 11 + 1, r * 5 + 3) < 0.35f
+                            ? ("tile_forest_" + ((c + r) & 1)) : ("tile_grass_" + (Math.abs(c * 3 + r) % 5));
+                    Bitmap base = sprites.get(baseName);
+                    if (base != null) {
+                        dstRect.set(dc * BG_TILE_PX, dr * BG_TILE_PX, (dc + 1) * BG_TILE_PX, (dr + 1) * BG_TILE_PX);
+                        canvas.drawBitmap(base, null, dstRect, pix);
+                    }
+                    // 近景山体由 drawMountains() 用跨格的不规则山脊实时绘制
+                    continue;
+                }
                 dstRect.set(dc * BG_TILE_PX, dr * BG_TILE_PX, (dc + 1) * BG_TILE_PX, (dr + 1) * BG_TILE_PX);
                 canvas.drawBitmap(b, null, dstRect, pix);
             }
@@ -547,7 +574,13 @@ public class GameView extends View {
     private void paintRoadTile(int c, int r) {
         if (world == null) return;
         byte ter = world.terrainCell(c, r);
-        String name = ter == World.BRIDGE ? ("tile_bridge_" + ((c + r) & 1)) : ("tile_dirt_" + ((c + r) & 1));
+        boolean hasRoad = game != null && game.onRoadCell((c + 0.5f) * World.TILE, (r + 0.5f) * World.TILE);
+        String name;
+        if (!hasRoad) {
+            name = "tile_grass_" + (Math.abs(c * 3 + r) % 5);
+        } else {
+            name = ter == World.BRIDGE ? ("tile_bridge_" + ((c + r) & 1)) : ("tile_dirt_" + ((c + r) & 1));
+        }
         Bitmap b = sprites.get(name);
         if (b == null) return;
         int cc = c / CHUNK_TILES, cr = r / CHUNK_TILES;
@@ -556,6 +589,13 @@ public class GameView extends View {
         Canvas canvas = new Canvas(chunk);
         int lc = c - cc * CHUNK_TILES;
         int lr = r - cr * CHUNK_TILES;
+        if (!hasRoad) {
+            Bitmap base = sprites.get("tile_grass_" + (Math.abs(c * 3 + r) % 5));
+            if (base != null) {
+                dstRect.set(lc * BG_TILE_PX, lr * BG_TILE_PX, (lc + 1) * BG_TILE_PX, (lr + 1) * BG_TILE_PX);
+                canvas.drawBitmap(base, null, dstRect, pix);
+            }
+        }
         dstRect.set(lc * BG_TILE_PX, lr * BG_TILE_PX, (lc + 1) * BG_TILE_PX, (lr + 1) * BG_TILE_PX);
         canvas.drawBitmap(b, null, dstRect, pix);
     }
@@ -653,82 +693,178 @@ public class GameView extends View {
 
     // ================== 开始界面 ==================
     private void drawStartScreen(Canvas c) {
-        c.drawColor(0xFF07121C);
-        fillPaint.setColor(0xFF0B1F2E);
+        // 夜空渐变
+        fillPaint.setShader(new LinearGradient(0f, 0f, 0f, viewH,
+                0xFF050D18, 0xFF0C2338, Shader.TileMode.CLAMP));
+        fillPaint.setColor(0xFFFFFFFF);
         c.drawRect(0f, 0f, viewW, viewH, fillPaint);
-        // 星空与月亮
-        for (int k = 0; k < 85; k++) {
-            float x = hash01(k * 13 + 1, 3) * viewW;
-            float y = hash01(k * 29 + 5, 7) * viewH * 0.68f;
-            float tw = 0.55f + 0.45f * (float) Math.sin(timeSec * 1.6f + k * 1.3f);
-            int a = (int) (70 + 150 * tw);
-            fillPaint.setColor((a << 24) | 0xFFF6EBC8);
-            c.drawRect(x, y, x + dp(1.2f), y + dp(1.2f), fillPaint);
+        fillPaint.setShader(null);
+        // 极光般的淡绿/淡紫横带，增加纵深
+        for (int k = 0; k < 3; k++) {
+            float y = viewH * (0.18f + k * 0.07f) + (float) Math.sin(timeSec * 0.18f + k) * dp(8f);
+            fillPaint.setColor(0x0E7FE8B0);
+            c.drawRect(0f, y, viewW, y + dp(34f), fillPaint);
         }
+        // 星空
+        for (int k = 0; k < 120; k++) {
+            float x = hash01(k * 13 + 1, 3) * viewW;
+            float y = hash01(k * 29 + 5, 7) * viewH * 0.62f;
+            float tw = 0.55f + 0.45f * (float) Math.sin(timeSec * 1.4f + k * 1.3f);
+            int a = (int) (50 + 160 * tw);
+            fillPaint.setColor((a << 24) | 0xFFF6EBC8);
+            float sz = (k % 11 == 0) ? dp(1.9f) : dp(1.1f);
+            c.drawRect(x, y, x + sz, y + sz, fillPaint);
+        }
+        // 月亮与月晕
+        fillPaint.setColor(0x18F2E8CC);
+        c.drawCircle(viewW * 0.80f, viewH * 0.20f, dp(86f), fillPaint);
         fillPaint.setColor(0x22F2E8CC);
-        c.drawCircle(viewW * 0.80f, viewH * 0.22f, dp(52f), fillPaint);
-        fillPaint.setColor(0xDDF2E8CC);
-        c.drawCircle(viewW * 0.80f, viewH * 0.22f, dp(30f), fillPaint);
-        fillPaint.setColor(0xFF0D2434);
-        c.drawRect(0f, viewH * 0.66f, viewW, viewH, fillPaint);
-        fillPaint.setColor(0xFF143630);
-        c.drawRect(0f, viewH * 0.71f, viewW, viewH, fillPaint);
-        // 场景剪影：主城、房屋、树林、僵尸与持石矛的士兵
-        drawPortraitSprite(c, "house", viewW * 0.10f, viewH * 0.70f, dp(86), dp(74));
-        drawPortraitSprite(c, "townhall", viewW * 0.235f, viewH * 0.63f, dp(160), dp(132));
-        drawPortraitSprite(c, "tree_big", viewW * 0.345f, viewH * 0.69f, dp(66), dp(84));
-        drawPortraitSprite(c, "academy", viewW * 0.35f, viewH * 0.80f, dp(72), dp(60));
-        drawPortraitSprite(c, "soldier_e0_stone_v0_a", viewW * 0.63f, viewH * 0.71f, dp(48), dp(66));
-        drawPortraitSprite(c, "zombie_brute_v0", viewW * 0.82f, viewH * 0.66f, dp(74), dp(96));
-        drawPortraitSprite(c, "zombie_walker_v0_a", viewW * 0.73f, viewH * 0.72f, dp(44), dp(70));
-        drawPortraitSprite(c, "zombie_runner_v0_a", viewW * 0.90f, viewH * 0.77f, dp(42), dp(64));
-        // 标题
+        c.drawCircle(viewW * 0.80f, viewH * 0.20f, dp(58f), fillPaint);
+        fillPaint.setColor(0xFFF2E8CC);
+        c.drawCircle(viewW * 0.80f, viewH * 0.20f, dp(30f), fillPaint);
+        fillPaint.setColor(0xFFE2D6B8);
+        c.drawCircle(viewW * 0.80f + dp(9f), viewH * 0.20f - dp(4f), dp(24f), fillPaint);
+        fillPaint.setColor(0xFFF2E8CC);
+        c.drawCircle(viewW * 0.80f - dp(5f), viewH * 0.20f + dp(4f), dp(23f), fillPaint);
+        // 远山（多层不规则轮廓）
+        drawStartRidge(c, 0.56f, 0.10f, 0xFF122436, 11, 0.055f);
+        drawStartRidge(c, 0.63f, 0.075f, 0xFF17313F, 13, 0.041f);
+        drawStartRidge(c, 0.70f, 0.06f, 0xFF1C3B40, 9, 0.031f);
+        // 海面/地面
+        fillPaint.setColor(0xFF0C202C);
+        c.drawRect(0f, viewH * 0.70f, viewW, viewH, fillPaint);
+        fillPaint.setColor(0xFF102C28);
+        c.drawRect(0f, viewH * 0.76f, viewW, viewH, fillPaint);
+        // 水面反光
+        for (int k = 0; k < 26; k++) {
+            float y = viewH * 0.705f + k * dp(2.4f);
+            float x = hash01(k * 17 + 3, 19) * viewW;
+            fillPaint.setColor(0x166FD8D0);
+            c.drawRect(x, y, x + dp(28f + hash01(k, 23) * 60f), y + dp(1.1f), fillPaint);
+        }
+        // 前景山坡
+        Path hill = new Path();
+        hill.moveTo(0f, viewH);
+        hill.lineTo(0f, viewH * 0.78f);
+        hill.quadTo(viewW * 0.18f, viewH * 0.70f, viewW * 0.36f, viewH * 0.79f);
+        hill.quadTo(viewW * 0.58f, viewH * 0.88f, viewW * 0.74f, viewH * 0.79f);
+        hill.quadTo(viewW * 0.88f, viewH * 0.72f, viewW, viewH * 0.82f);
+        hill.lineTo(viewW, viewH);
+        hill.close();
+        fillPaint.setColor(0xFF0A1A16);
+        c.drawPath(hill, fillPaint);
+        // 暖色营火/窗口光晕
+        float flicker = 0.75f + 0.25f * (float) Math.sin(timeSec * 5f);
+        fillPaint.setColor(((int) (26 * flicker) << 24) | 0xFFB040);
+        c.drawCircle(viewW * 0.24f, viewH * 0.715f, dp(74f) * flicker, fillPaint);
+        // 场景：主城、房屋、树林、士兵、僵尸
+        drawPortraitSprite(c, "tree_big", viewW * 0.055f, viewH * 0.71f, dp(78), dp(104));
+        drawPortraitSprite(c, "house", viewW * 0.125f, viewH * 0.735f, dp(90), dp(78));
+        drawPortraitSprite(c, "townhall", viewW * 0.235f, viewH * 0.665f, dp(174), dp(146));
+        drawPortraitSprite(c, "academy", viewW * 0.335f, viewH * 0.755f, dp(88), dp(74));
+        drawPortraitSprite(c, "tree_big", viewW * 0.405f, viewH * 0.73f, dp(68), dp(92));
+        drawPortraitSprite(c, "farm", viewW * 0.47f, viewH * 0.79f, dp(78), dp(54));
+        drawPortraitSprite(c, "soldier_e0_stone_v0_a", viewW * 0.57f, viewH * 0.76f, dp(52), dp(74));
+        drawPortraitSprite(c, "zombie_brute_v0", viewW * 0.86f, viewH * 0.70f, dp(86), dp(114));
+        drawPortraitSprite(c, "zombie_walker_v0_a", viewW * 0.74f, viewH * 0.75f, dp(52), dp(80));
+        drawPortraitSprite(c, "zombie_runner_v0_a", viewW * 0.93f, viewH * 0.79f, dp(48), dp(72));
+        // 飘散火星
+        for (int k = 0; k < 18; k++) {
+            float p = (timeSec * 0.16f + hash01(k * 7 + 1, 31)) % 1f;
+            float x = viewW * 0.24f + (hash01(k * 13, 37) - 0.5f) * dp(140f);
+            float y = viewH * 0.72f - p * dp(110f);
+            int a = (int) ((1f - p) * 150f);
+            fillPaint.setColor((a << 24) | 0xFFD060);
+            float sz = dp(1.2f + hash01(k, 41) * 1.6f);
+            c.drawCircle(x, y, sz, fillPaint);
+        }
+        // 标题区域
+        float cx = viewW * 0.5f;
         textPaint.setTypeface(boldFace);
         textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setShadowLayer(dp(3f), 0f, dp(3f), 0xCC000000);
-        textPaint.setTextSize(dp(Math.min(42f, viewW * 0.05f)));
+        textPaint.setShadowLayer(dp(4f), 0f, dp(4f), 0xDD000000);
+        textPaint.setTextSize(dp(Math.min(46f, viewW * 0.052f)));
         textPaint.setColor(0xFFFFD76A);
-        c.drawText("僵尸与帝国", viewW * 0.5f, viewH * 0.25f, textPaint);
-        textPaint.setShadowLayer(dp(1.4f), 0f, dp(1.4f), 0x88000000);
-        textPaint.setTextSize(dp(12.5f));
+        c.drawText("僵尸与帝国", cx, viewH * 0.30f, textPaint);
+        // 标题下装饰线
+        strokePaint.setColor(0x99FFD76A);
+        strokePaint.setStrokeWidth(dp(1.2f));
+        c.drawLine(cx - dp(120f), viewH * 0.34f, cx - dp(16f), viewH * 0.34f, strokePaint);
+        c.drawLine(cx + dp(16f), viewH * 0.34f, cx + dp(120f), viewH * 0.34f, strokePaint);
+        fillPaint.setColor(0xFFFFD76A);
+        c.drawCircle(cx, viewH * 0.34f, dp(2.2f), fillPaint);
+        textPaint.setShadowLayer(dp(1.6f), 0f, dp(1.6f), 0xAA000000);
+        textPaint.setTextSize(dp(12f));
         textPaint.setColor(0xFFD9E4EE);
-        c.drawText("沙盒文明模拟 · 从旧石器到铁器 · 与僵尸争夺大陆", viewW * 0.5f, viewH * 0.33f, textPaint);
+        c.drawText("沙盒文明模拟 · 从旧石器到铁器 · 与僵尸争夺大陆", cx, viewH * 0.385f, textPaint);
         textPaint.clearShadowLayer();
         // 按钮
-        float bw = dp(236), bh = dp(44), gap = dp(12);
-        float cx = viewW * 0.5f;
+        float bw = dp(238), bh = dp(46), gap = dp(12);
         if (saveAvailable) {
-            float top = viewH * 0.44f;
+            float top = viewH * 0.47f;
             startContinueRect.set(cx - bw * 0.5f, top, cx + bw * 0.5f, top + bh);
             startNewRect.set(cx - bw * 0.5f, top + bh + gap, cx + bw * 0.5f, top + 2 * bh + gap);
             drawStartButton(c, startContinueRect, "继续游戏", true);
             drawStartButton(c, startNewRect, "新的世界", false);
         } else {
-            float top = viewH * 0.47f;
+            float top = viewH * 0.50f;
             startContinueRect.setEmpty();
             startNewRect.set(cx - bw * 0.5f, top, cx + bw * 0.5f, top + bh);
             drawStartButton(c, startNewRect, "开始游戏", true);
         }
-        // 底部版本/说明
-        textPaint.setTypeface(boldFace);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setTextSize(dp(8.5f));
-        textPaint.setColor(0x99B7C5D3);
-        c.drawText("v" + versionName + " · 自动存档 · 每 24 分钟一个昼夜 · 旧石器→铁器", cx, viewH - dp(12f), textPaint);
+    }
+
+    /** 不规则远山轮廓（非方格） */
+    private void drawStartRidge(Canvas c, float baseY, float amp, int color, int peaks, float step) {
+        Path p = new Path();
+        p.moveTo(0f, viewH);
+        p.lineTo(0f, viewH * baseY);
+        for (int i = 0; i <= peaks; i++) {
+            float t = i / (float) peaks;
+            float x = t * viewW;
+            float y = viewH * (baseY - hash01(i * 17 + 3, 59) * amp * (0.55f + 0.45f * (float) Math.sin(t * 3.14f)));
+            p.lineTo(x, y);
+            if (i < peaks) {
+                float x2 = x + viewW / peaks * 0.5f;
+                float y2 = viewH * (baseY - amp * step * (0.35f + hash01(i * 29, 61) * 0.6f));
+                p.lineTo(x2, y2);
+            }
+        }
+        p.lineTo(viewW, viewH);
+        p.close();
+        fillPaint.setColor(color);
+        c.drawPath(p, fillPaint);
     }
 
     private void drawStartButton(Canvas c, RectF r, String label, boolean primary) {
-        fillPaint.setColor(primary ? 0xE62F4A3A : 0xB01B2B3A);
-        c.drawRoundRect(r, dp(12), dp(12), fillPaint);
+        // 底部投影
+        fillPaint.setColor(0x66000000);
+        c.drawRoundRect(new RectF(r.left, r.top + dp(3f), r.right, r.bottom + dp(3f)), dp(14), dp(14), fillPaint);
+        if (primary) {
+            fillPaint.setShader(new LinearGradient(0f, r.top, 0f, r.bottom, 0xFF3C6B4C, 0xFF234534, Shader.TileMode.CLAMP));
+            fillPaint.setColor(0xFFFFFFFF);
+            c.drawRoundRect(r, dp(14), dp(14), fillPaint);
+            fillPaint.setShader(null);
+        } else {
+            fillPaint.setShader(new LinearGradient(0f, r.top, 0f, r.bottom, 0xE61E3244, 0xE60E1B28, Shader.TileMode.CLAMP));
+            fillPaint.setColor(0xFFFFFFFF);
+            c.drawRoundRect(r, dp(14), dp(14), fillPaint);
+            fillPaint.setShader(null);
+        }
+        // 顶部高光
+        fillPaint.setColor(0x14FFFFFF);
+        c.drawRoundRect(new RectF(r.left + dp(3f), r.top + dp(2f), r.right - dp(3f), r.top + dp(17f)),
+                dp(11), dp(11), fillPaint);
         strokePaint.setColor(primary ? 0xFFFFD76A : 0x88506A80);
-        strokePaint.setStrokeWidth(dp(1.6f));
-        c.drawRoundRect(r, dp(12), dp(12), strokePaint);
+        strokePaint.setStrokeWidth(dp(primary ? 1.8f : 1.3f));
+        c.drawRoundRect(r, dp(14), dp(14), strokePaint);
         textPaint.setTypeface(boldFace);
         textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setTextSize(dp(15f));
-        textPaint.setColor(primary ? 0xFFFFD76A : 0xFFE8F0F8);
+        textPaint.setTextSize(dp(15.5f));
+        textPaint.setShadowLayer(dp(1.6f), 0f, dp(1.4f), 0xCC000000);
+        textPaint.setColor(primary ? 0xFFFFE58A : 0xFFE8F0F8);
+        c.drawText(label, r.centerX(), r.centerY() + dp(5.2f), textPaint);
         textPaint.clearShadowLayer();
-        c.drawText(label, r.centerX(), r.centerY() + dp(5f), textPaint);
     }
 
     private void drawMap(Canvas c) {
@@ -760,6 +896,7 @@ public class GameView extends View {
             }
         }
         c.restore();
+        drawMountains(c);
         drawWaterShimmer(c);
         drawHexZone(c);
         drawDecals(c);
@@ -768,18 +905,140 @@ public class GameView extends View {
         drawProjectiles(c);
         drawParticles(c);
         drawFloatTexts(c);
-        if (game.hasRally) {
-            drawShadow(c, game.rallyX, game.rallyY, 20f);
-            drawSpriteH(c, "flag", game.rallyX, game.rallyY, 44f, 1, pix);
-            textPaint.setTypeface(boldFace);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setTextSize(dp(8.5f));
-            textPaint.setColor(0xFFFFD76A);
-            textPaint.setShadowLayer(dp(1.2f), 0f, dp(1f), 0xCC000000);
-            c.drawText("集结点", sx(game.rallyX), sy(game.rallyY) - 48f * ppu - dp(2f), textPaint);
-            textPaint.clearShadowLayer();
-        }
         c.restore();
+    }
+
+    /** 近景群山：跨格不规则山峰（后山、亮暗坡面、雪脊、岩层裂缝、山脚松林），拒绝方格灰墙 */
+    private void drawMountains(Canvas c) {
+        if (world == null) return;
+        float tilePx = World.TILE * ppu;
+        if (tilePx < 5f) return; // 缩到全图时用概览
+        float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
+        int c0 = Math.max(0, (int) Math.floor((camX - halfW) / World.TILE) - 2);
+        int c1 = Math.min(world.cols - 1, (int) Math.floor((camX + halfW) / World.TILE) + 2);
+        int r0 = Math.max(0, (int) Math.floor((camY - halfH) / World.TILE) - 3);
+        int r1 = Math.min(world.rows - 1, (int) Math.floor((camY + halfH) / World.TILE) + 1);
+        for (int r = r0; r <= r1; r++) {
+            for (int col = c0; col <= c1; col++) {
+                if (world.terrainCell(col, r) != World.ROCK) continue;
+                float h1 = hash01(col * 13 + 5, r * 17 + 3);
+                float h2 = hash01(col * 7 + 1, r * 11 + 9);
+                float h3 = hash01(col * 19 + 7, r * 5 + 2);
+                float pk = hash01(col * 31 + 7, r * 23 + 11);
+                float cx = sx((col + 0.5f) * World.TILE + (h1 - 0.5f) * 10f);
+                float baseY = sy((r + 1) * World.TILE + 1f);
+                // 山脚整片岩基，把相邻山体连成山脉
+                fillPoly(c, new float[]{
+                        cx - tilePx * 1.05f, baseY + 1f,
+                        cx - tilePx * 0.80f, baseY - tilePx * (0.28f + h2 * 0.12f),
+                        cx - tilePx * 0.20f, baseY - tilePx * 0.40f,
+                        cx + tilePx * 0.35f, baseY - tilePx * 0.34f,
+                        cx + tilePx * 0.86f, baseY - tilePx * (0.25f + h3 * 0.12f),
+                        cx + tilePx * 1.05f, baseY + 1f}, 0xFF3C4C52);
+                boolean tall = pk > 0.52f;
+                float height = tilePx * (tall ? (1.75f + h2 * 1.35f) : (0.50f + h1 * 0.55f));
+                float halfBase = tilePx * (tall ? (1.15f + h3 * 0.85f) : (0.95f + h3 * 0.55f));
+                float apexX = cx + (h3 - 0.5f) * tilePx * 0.55f;
+                float topY = baseY - height;
+                float ridgeX = apexX + (h1 - 0.5f) * tilePx * 0.28f;
+                float kinkL = topY + height * (0.30f + h1 * 0.10f);
+                float kinkR = topY + height * (0.26f + h2 * 0.12f);
+                // 后山（更暗、更矮，增加纵深）
+                fillPoly(c, new float[]{
+                        apexX + (h2 - 0.5f) * tilePx * 0.9f, topY + height * 0.10f,
+                        apexX + halfBase * 1.18f, baseY,
+                        apexX - halfBase * 1.05f, baseY}, 0xFF31434A);
+                // 山体左亮面
+                fillPoly(c, new float[]{
+                        apexX, topY,
+                        apexX - halfBase * 0.38f, kinkL,
+                        apexX - halfBase * 0.82f, baseY,
+                        ridgeX, baseY,
+                        apexX - halfBase * 0.05f, topY + height * 0.55f}, 0xFF7C8C8C);
+                // 山体右暗面
+                fillPoly(c, new float[]{
+                        apexX, topY,
+                        apexX + halfBase * 0.34f, kinkR,
+                        apexX + halfBase * 0.86f, baseY,
+                        ridgeX, baseY,
+                        apexX + halfBase * 0.05f, topY + height * 0.55f}, 0xFF4C5E64);
+                // 山脊亮线
+                fillPoly(c, new float[]{
+                        apexX, topY,
+                        ridgeX + tilePx * 0.06f, baseY,
+                        ridgeX - tilePx * 0.07f, baseY,
+                        apexX - tilePx * 0.04f, topY + height * 0.35f}, 0xFF9AA9A5);
+                if (tall && pk > 0.63f) {
+                    // 雪顶（不规则锯齿下沿，只覆盖很高的山尖）
+                    float sl = 0.55f, sr = 0.50f;
+                    float snowLx = apexX + (apexX - halfBase * 0.38f - apexX) * sl;
+                    float snowLy = topY + (kinkL - topY) * sl;
+                    float snowRx = apexX + (apexX + halfBase * 0.34f - apexX) * sr;
+                    float snowRy = topY + (kinkR - topY) * sr;
+                    fillPoly(c, new float[]{
+                            apexX, topY,
+                            snowLx, snowLy,
+                            apexX - halfBase * 0.15f, topY + height * 0.17f,
+                            apexX - halfBase * 0.04f, topY + height * 0.14f,
+                            apexX + halfBase * 0.04f, topY + height * 0.19f,
+                            apexX + halfBase * 0.13f, topY + height * 0.15f,
+                            snowRx, snowRy}, 0xFFDDE7E1);
+                    fillPoly(c, new float[]{
+                            apexX, topY,
+                            snowRx, snowRy,
+                            apexX + halfBase * 0.13f, topY + height * 0.15f,
+                            apexX + halfBase * 0.04f, topY + height * 0.19f,
+                            apexX + halfBase * 0.01f, topY + height * 0.22f}, 0xFFC5D2CE);
+                }
+                if (tall) {
+                    // 岩层横纹
+                    strokePaint.setColor(0x70404F55);
+                    strokePaint.setStrokeWidth(Math.max(1f, tilePx * 0.035f));
+                    for (int k = 1; k <= 3; k++) {
+                        float t = 0.30f + k * 0.16f;
+                        float ly = topY + height * t;
+                        float lx = apexX + halfBase * 0.75f * t;
+                        float rx = ridgeX + tilePx * 0.03f;
+                        c.drawLine(rx, ly, lx, ly + tilePx * 0.07f, strokePaint);
+                    }
+                    // 竖向裂缝
+                    strokePaint.setColor(0x80404F55);
+                    c.drawLine(apexX + halfBase * 0.08f, topY + height * 0.34f,
+                            apexX + halfBase * 0.20f, baseY - tilePx * 0.15f, strokePaint);
+                }
+                // 山脚松林剪影
+                if (pk > 0.18f && pk < 0.72f) {
+                    int trees = 1 + (int) (h1 * 3f);
+                    for (int k = 0; k < trees; k++) {
+                        float th = tilePx * (0.26f + hash01(col * 17 + k, r * 29 + k) * 0.24f);
+                        float tx = cx + (hash01(col * 41 + k * 7, r * 13 + 3) - 0.5f) * tilePx * 1.25f;
+                        float ty = baseY - th;
+                        fillPoly(c, new float[]{
+                                tx, ty,
+                                tx + th * 0.42f, baseY - th * 0.05f,
+                                tx - th * 0.42f, baseY - th * 0.05f}, 0xFF1F3629);
+                        fillPoly(c, new float[]{
+                                tx, ty + th * 0.22f,
+                                tx + th * 0.52f, baseY,
+                                tx - th * 0.52f, baseY}, 0xFF284534);
+                    }
+                }
+                // 山脚投影
+                fillPaint.setColor(0x44212D30);
+                dstRect.set(cx - tilePx * 0.95f, baseY - tilePx * 0.10f,
+                        cx + tilePx * 0.95f, baseY + tilePx * 0.10f);
+                c.drawOval(dstRect, fillPaint);
+            }
+        }
+    }
+
+    private void fillPoly(Canvas c, float[] pts, int color) {
+        fillPaint.setColor(color);
+        hexPath.reset();
+        hexPath.moveTo(pts[0], pts[1]);
+        for (int i = 2; i + 1 < pts.length; i += 2) hexPath.lineTo(pts[i], pts[i + 1]);
+        hexPath.close();
+        c.drawPath(hexPath, fillPaint);
     }
 
     // ================== 昼夜与自然现象 ==================
@@ -866,6 +1125,98 @@ public class GameView extends View {
                 float y = hash01(k * 19 + 7, 67) * viewH;
                 float len = dp(18f) + hash01(k, 71) * dp(22f);
                 c.drawLine(x, y, x + len, y - dp(2.5f), strokePaint);
+            }
+        }
+        drawCrisisVisuals(c);
+    }
+
+    /** 四种危机各自的专属视觉特效：寒潮飘雪结霜 / 洪水暴雨涨水 / 旱灾热浪龟裂 / 尸潮红色警报 */
+    private void drawCrisisVisuals(Canvas c) {
+        if (game == null || game.crisisKind == Game.CRISIS_NONE) return;
+        float pulse = 0.5f + 0.5f * (float) Math.sin(timeSec * 3.2f);
+        if (game.crisisKind == Game.CRISIS_COLD) {
+            fillPaint.setColor(0x241E5A8C);
+            c.drawRect(0f, 0f, viewW, viewH, fillPaint);
+            // 屏幕边缘结霜
+            fillPaint.setColor((int) (30 + 30 * pulse) << 24 | 0xDDEEFF);
+            c.drawRect(0f, 0f, viewW, dp(26f), fillPaint);
+            c.drawRect(0f, viewH - dp(26f), viewW, viewH, fillPaint);
+            c.drawRect(0f, 0f, dp(26f), viewH, fillPaint);
+            c.drawRect(viewW - dp(26f), 0f, viewW, viewH, fillPaint);
+            // 飘雪
+            fillPaint.setColor(0xD8F2FAFF);
+            for (int k = 0; k < 90; k++) {
+                float x = (hash01(k * 17 + 3, 71) * (viewW + 120f)
+                        + timeSec * (18f + hash01(k, 73) * 28f)) % (viewW + 120f) - 60f;
+                float y = (hash01(k * 23 + 5, 79) * (viewH + 80f)
+                        + timeSec * (34f + hash01(k * 3, 83) * 42f)) % (viewH + 80f) - 40f;
+                float sz = dp(1.4f) + hash01(k * 7, 89) * dp(2.2f);
+                c.drawCircle(x, y, sz, fillPaint);
+            }
+        } else if (game.crisisKind == Game.CRISIS_FLOOD) {
+            fillPaint.setColor(0x2A16354F);
+            c.drawRect(0f, 0f, viewW, viewH, fillPaint);
+            // 暴雨
+            strokePaint.setColor(0x99B8D4EA);
+            strokePaint.setStrokeWidth(dp(1.1f));
+            for (int k = 0; k < 150; k++) {
+                float x = hash01(k * 13 + 7, 97) * (viewW + 140f) - 70f;
+                float y = (hash01(k * 29 + 9, 101) * (viewH + 100f) + timeSec * (330f + hash01(k, 103) * 150f))
+                        % (viewH + 100f) - 50f;
+                float len = dp(10f) + hash01(k * 5, 107) * dp(9f);
+                c.drawLine(x, y, x - len * 0.4f, y + len, strokePaint);
+            }
+            // 上涨的浑浊水面与泥泞
+            int rise = (int) (viewH * (0.055f + 0.02f * pulse));
+            fillPaint.setColor(0x553B6A7A);
+            c.drawRect(0f, viewH - rise, viewW, viewH, fillPaint);
+            for (int k = 0; k < 14; k++) {
+                float y = viewH - rise - dp(4f) + (float) Math.sin(timeSec * 2f + k * 1.7f) * dp(2f);
+                float x = hash01(k * 11, 109) * viewW;
+                fillPaint.setColor(0x33D8F0F2);
+                c.drawRect(x, y, x + dp(40f + hash01(k, 113) * 60f), y + dp(2f), fillPaint);
+            }
+        } else if (game.crisisKind == Game.CRISIS_DROUGHT) {
+            fillPaint.setColor(0x2A8A5A16);
+            c.drawRect(0f, 0f, viewW, viewH, fillPaint);
+            // 热浪
+            strokePaint.setColor((int) (35 + 25 * pulse) << 24 | 0xFFD070);
+            strokePaint.setStrokeWidth(dp(1.4f));
+            for (int k = 0; k < 10; k++) {
+                float y = viewH * (0.12f + k * 0.085f) + (float) Math.sin(timeSec * 1.7f + k) * dp(5f);
+                c.drawLine(0f, y, viewW, y + (float) Math.sin(timeSec * 1.1f + k * 0.8f) * dp(8f), strokePaint);
+            }
+            // 龟裂的地面
+            strokePaint.setColor(0x663A2410);
+            strokePaint.setStrokeWidth(dp(1.1f));
+            for (int k = 0; k < 16; k++) {
+                float x = hash01(k * 19 + 3, 127) * viewW;
+                float y = hash01(k * 31 + 7, 131) * viewH;
+                float a = hash01(k * 11, 137) * 6.28f;
+                float len = dp(26f) + hash01(k * 7, 139) * dp(46f);
+                c.drawLine(x, y, x + (float) Math.cos(a) * len, y + (float) Math.sin(a) * len, strokePaint);
+                c.drawLine(x + (float) Math.cos(a) * len * 0.5f, y + (float) Math.sin(a) * len * 0.5f,
+                        x + (float) Math.cos(a + 1.1f) * len * 0.45f, y + (float) Math.sin(a + 1.1f) * len * 0.45f, strokePaint);
+            }
+            // 毒辣的太阳光晕
+            fillPaint.setColor((int) (24 + 18 * pulse) << 24 | 0xFFE080);
+            c.drawCircle(viewW * 0.82f, viewH * 0.16f, Math.min(viewW, viewH) * 0.20f, fillPaint);
+        } else if (game.crisisKind == Game.CRISIS_HORDE) {
+            int a = (int) (18 + 28 * pulse);
+            fillPaint.setColor((a << 24) | 0xAA1010);
+            c.drawRect(0f, 0f, viewW, viewH, fillPaint);
+            // 红色警报边框与条纹
+            fillPaint.setColor(((int) (60 + 70 * pulse) << 24) | 0xFF2A1A);
+            c.drawRect(0f, 0f, viewW, dp(5f), fillPaint);
+            c.drawRect(0f, viewH - dp(5f), viewW, viewH, fillPaint);
+            c.drawRect(0f, 0f, dp(5f), viewH, fillPaint);
+            c.drawRect(viewW - dp(5f), 0f, viewW, viewH, fillPaint);
+            strokePaint.setColor((int) (55 + 60 * pulse) << 24 | 0xFF6050);
+            strokePaint.setStrokeWidth(dp(1.4f));
+            for (int k = 0; k < 9; k++) {
+                float y = viewH * (0.18f + k * 0.08f);
+                float x = viewW - ((timeSec * 120f + k * 90f) % (viewW + 240f)) + 120f;
+                c.drawLine(x, y, x + dp(70f), y, strokePaint);
             }
         }
     }
@@ -1056,14 +1407,28 @@ public class GameView extends View {
     private void drawPortal(Canvas c, int idx) {
         float px = game.portalX[idx], py = game.portalY[idx];
         int lvl = game.nestLevel[idx];
-        // 僵尸聚落等级越高，墓地周围长出的骨堆建筑越多
-        float[][] offs = {{-54f, 0f}, {52f, -6f}, {-32f, 6f}, {34f, 8f}, {2f, 4f}};
-        for (int i = 0; i < lvl - 1 && i < offs.length; i++) {
-            drawShadow(c, px + offs[i][0], py + offs[i][1], 22f);
-            drawSpriteH(c, "zombie_totem", px + offs[i][0], py + offs[i][1], 42f, 1, pix);
+        boolean any = false;
+        for (int i = 0; i < game.nestParts.size(); i++) {
+            Game.NestPart p = game.nestParts.get(i);
+            if (p.portal != idx || !p.alive) continue;
+            any = true;
+            if (p.kind == Game.NEST_SPAWN) {
+                drawShadow(c, p.x, p.y, 68f);
+                drawSpriteH(c, "graveyard", p.x, p.y, 70f, 1, pix);
+                if (p.hitFlash > 0f) drawSpriteH(c, "graveyard", p.x, p.y, 70f, 1, flashPix);
+                if (p.hp < p.maxHp - 0.01f) drawHealthBar(c, p.x, p.y - 78f, 30f, p.hp / p.maxHp);
+            } else {
+                // 骨塔（守卫）与骨图腾（升级）分工不同
+                drawShadow(c, p.x, p.y, 22f);
+                drawSpriteH(c, "zombie_totem", p.x, p.y, p.kind == Game.NEST_GUARD ? 46f : 40f, 1, pix);
+                if (p.hitFlash > 0f) drawSpriteH(c, "zombie_totem", p.x, p.y, 42f, 1, flashPix);
+                if (p.hp < p.maxHp - 0.01f) drawHealthBar(c, p.x, p.y - 48f, 22f, p.hp / p.maxHp);
+            }
         }
-        drawShadow(c, px, py, 68f);
-        drawSpriteH(c, "graveyard", px, py, 70f, 1, pix);
+        if (!any) {
+            drawShadow(c, px, py, 68f);
+            drawSpriteH(c, "graveyard", px, py, 70f, 1, pix);
+        }
         float pulse = 0.5f + 0.5f * (float) Math.sin(timeSec * 2.2f + idx);
         fillPaint.setColor(((int) (16 + pulse * 22) << 24) | 0x9CFF6A);
         c.drawCircle(sx(px), sy(py - 22f), 30f * ppu * (0.9f + pulse * 0.15f), fillPaint);
@@ -1109,7 +1474,8 @@ public class GameView extends View {
 
     private void drawSeed(Canvas c, Game.Seed sd) {
         float bob = (float) Math.sin(timeSec * 3f + sd.x * 0.1f) * 0.8f;
-        drawIconCentered(c, "seed", sx(sd.x), sy(sd.y) - 4f * ppu + bob, 14f * ppu, 255);
+        int alpha = sd.life < 8f ? (int) (255 * clamp(sd.life / 8f, 0.15f, 1f)) : 255;
+        drawIconCentered(c, "seed", sx(sd.x), sy(sd.y) - 4f * ppu + bob, 14f * ppu, alpha);
     }
 
     private void drawBerry(Canvas c, Game.Berry br) {
@@ -1198,13 +1564,15 @@ public class GameView extends View {
         drawSpriteH(c, name, z.x + lunge, z.y + bob, hWorld, (int) (z.facing < 0 ? -1 : 1), pix);
         if (z.hitFlash > 0f) drawSpriteH(c, name, z.x + lunge, z.y + bob, hWorld, (int) (z.facing < 0 ? -1 : 1), flashPix);
         if (z.hp < z.maxHp - 0.01f) drawHealthBar(c, z.x, z.y - hWorld - 4f, 20f, z.hp / z.maxHp);
-        if (z.level >= 2) {
+        if (z.level >= 4) {
             textPaint.setTypeface(boldFace);
             textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setTextSize(dp(8.5f));
+            textPaint.setTextSize(dp(7.6f));
             textPaint.setColor(z.level >= 4 ? 0xFFFFA86A : 0xFFE6C15A);
+            textPaint.setShadowLayer(dp(1f), 0f, dp(1f), 0xCC000000);
             float topY = z.y - hWorld - (z.hp < z.maxHp - 0.01f ? 18f : 6f);
             c.drawText("Lv" + z.level, sx(z.x), sy(topY), textPaint);
+            textPaint.clearShadowLayer();
         }
     }
 
@@ -1372,6 +1740,11 @@ public class GameView extends View {
                                 + (int) Math.ceil(Math.max(0f, game.crisisTime)) + "s · " + game.crisisDesc(),
                         mL + dp(2), mT + dp(71), textPaint);
             }
+            if (game.raidWarningActive()) {
+                textPaint.setColor(0xFFFF9A5A);
+                c.drawText("尸潮夜袭倒计时 " + game.raidSecondsLeft() + "s · 士兵回防箭塔",
+                        mL + dp(2), mT + dp(82), textPaint);
+            }
             techInfoRect.set(mL - dp(4), mT + dp(50), mL + dp(300), mT + dp(66));
         } else {
             techInfoRect.setEmpty();
@@ -1382,6 +1755,9 @@ public class GameView extends View {
         settingsBtnRect.set(mR - sbW, mT, mR, mT + sbH);
         fillPaint.setColor(0x80101820);
         c.drawRoundRect(settingsBtnRect, dp(12), dp(12), fillPaint);
+        strokePaint.setColor(0x554E6A80);
+        strokePaint.setStrokeWidth(dp(1f));
+        c.drawRoundRect(settingsBtnRect, dp(12), dp(12), strokePaint);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTextSize(dp(10f));
         textPaint.setColor(C_TEXT);
@@ -1443,10 +1819,11 @@ public class GameView extends View {
         observeRect.set(modeRect.left - dp(4) - bw2, mB - bh3, modeRect.left - dp(4), mB);
         fillPaint.setColor(creativeMode ? 0xB02F4A3A : 0x8C0E1820);
         c.drawRoundRect(modeRect, dp(10), dp(10), fillPaint);
+        strokePaint.setColor(creativeMode ? 0xFFE2C15A : 0x554E6A80);
+        strokePaint.setStrokeWidth(dp(creativeMode ? 1.6f : 1f));
+        c.drawRoundRect(modeRect, dp(10), dp(10), strokePaint);
         if (creativeMode) {
-            strokePaint.setColor(0xFFE2C15A);
-            strokePaint.setStrokeWidth(dp(1.6f));
-            c.drawRoundRect(modeRect, dp(10), dp(10), strokePaint);
+            // 高亮描边已画
         }
         drawIconCentered(c, "hammer", modeRect.centerX(), modeRect.top + dp(16), dp(20), 255);
         textPaint.setTextAlign(Paint.Align.CENTER);
@@ -1457,10 +1834,11 @@ public class GameView extends View {
         // 观察者模式按钮（在建造旁边，单词简化成“观察”）
         fillPaint.setColor(observeMode ? 0xB0283D4E : 0x8C0E1820);
         c.drawRoundRect(observeRect, dp(10), dp(10), fillPaint);
+        strokePaint.setColor(observeMode ? 0xFFE2C15A : 0x554E6A80);
+        strokePaint.setStrokeWidth(dp(observeMode ? 1.6f : 1f));
+        c.drawRoundRect(observeRect, dp(10), dp(10), strokePaint);
         if (observeMode) {
-            strokePaint.setColor(0xFFE2C15A);
-            strokePaint.setStrokeWidth(dp(1.6f));
-            c.drawRoundRect(observeRect, dp(10), dp(10), strokePaint);
+            // 高亮描边已画
         }
         drawEyeIcon(c, observeRect.centerX(), observeRect.top + dp(16), dp(16),
                 observeMode ? C_GOLD : C_TEXT);
@@ -1491,11 +1869,13 @@ public class GameView extends View {
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setColor(0xB0C7D3DE);
             c.drawText(hint2, viewW * 0.5f, mB - dp(5), textPaint);
-        } else if (observeMode) {
-            textPaint.setTextSize(dp(9f));
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setColor(0xB0C7D3DE);
-            c.drawText("观察者模式：点击建筑或人类/僵尸查看详情 · 拖动平移", viewW * 0.5f, mB - dp(5), textPaint);
+        } else if (observeMode && observeHintTime > 0f
+                && obsBuilding == null && obsHuman == null && obsZombie == null) {
+            // 教程只在首次进入观察模式时短暂出现
+            int alpha = (int) (255 * clamp(observeHintTime / 0.6f, 0f, 1f));
+            drawPill(c, "观察者模式：点击建筑/人类/僵尸看详情 · 点空白取消",
+                    dp(14), mB - dp(30), viewW - dp(28), dp(9.5f),
+                    0xCC0E1820, 0x66FFD76A, C_TEXT, alpha, true);
         }
     }
 
@@ -1504,6 +1884,9 @@ public class GameView extends View {
         minimapRect.set(right - mmW, top, right, top + mmH);
         fillPaint.setColor(0x800B131A);
         c.drawRect(minimapRect, fillPaint);
+        strokePaint.setColor(0x66506A80);
+        strokePaint.setStrokeWidth(dp(1f));
+        c.drawRect(minimapRect, strokePaint);
         RectF inner = new RectF(minimapRect.left + dp(2), minimapRect.top + dp(2),
                 minimapRect.right - dp(2), minimapRect.bottom - dp(2));
         if (minimapBmp != null) { dstRect.set(inner); c.drawBitmap(minimapBmp, null, dstRect, pix); }
@@ -1554,6 +1937,9 @@ public class GameView extends View {
         float w = dp(10) + dp(16) + dp(4) + tw + dp(10);
         fillPaint.setColor(0x8C0B131A);
         c.drawRoundRect(new RectF(x, y, x + w, y + dp(24)), dp(12), dp(12), fillPaint);
+        strokePaint.setColor(0x554E6A80);
+        strokePaint.setStrokeWidth(dp(0.9f));
+        c.drawRoundRect(new RectF(x, y, x + w, y + dp(24)), dp(12), dp(12), strokePaint);
         drawIconCentered(c, icon, x + dp(10) + dp(8), y + dp(12), dp(16), 255);
         textPaint.setColor(color);
         c.drawText(text, x + dp(10) + dp(16) + dp(4), y + dp(16.5f), textPaint);
@@ -1684,7 +2070,7 @@ public class GameView extends View {
         fillPaint.setColor(0x88000000);
         c.drawRect(0, 0, viewW, viewH, fillPaint);
         float pw = Math.min(viewW - dp(80), dp(270));
-        float ph = aboutOpen ? dp(220) : (announceOpen ? dp(252) : dp(204));
+        float ph = aboutOpen ? dp(250) : (announceOpen ? dp(252) : dp(204));
         ph = Math.min(ph, viewH - dp(20));
         float x0 = (viewW - pw) * 0.5f, y0 = (viewH - ph) * 0.5f;
         fillPaint.setColor(0xEE101A22);
@@ -1696,9 +2082,12 @@ public class GameView extends View {
         if (aboutOpen) {
             c.drawText("关于我们", x0 + pw * 0.5f, y0 + dp(24), textPaint);
             String info = "僵尸与帝国 v" + versionName + "\n"
-                    + "上帝视角像素风大世界半塔防\n"
-                    + "单块大陆 · 海洋与河流 · 动物与畜牧 · 文明科技树\n"
-                    + "昼夜天气 · 观察者模式 · 原生 Android Java\n"
+                    + "像素风大世界生存经营 · 自动存档\n"
+                    + "单块大陆 · 河流 · 动物畜牧 · 科技树\n"
+                    + "昼夜天气 · 时代危机 · 观察者模式\n"
+                    + "每 24 分钟一个昼夜 · 旧石器→铁器\n"
+                    + "士兵守兵营/市政厅，不设集结点\n"
+                    + "危机不会永久失败，建筑可重建\n"
                     + "全部像素素材手绘\n"
                     + "github.com/zqy520150/-";
             textPaint.setTextAlign(Paint.Align.CENTER);
@@ -1926,7 +2315,7 @@ public class GameView extends View {
     private void drawObserver(Canvas c) {
         if (game == null) return;
         boolean hasSel = false;
-        String body, portrait = null;
+        String body = "", portrait = null;
         if (obsBuilding != null) {
             hasSel = true;
             body = game.buildingSummary(obsBuilding);
@@ -1942,8 +2331,11 @@ public class GameView extends View {
             boolean moving = obsZombie.vx * obsZombie.vx + obsZombie.vy * obsZombie.vy > 0.01f;
             int fr = moving ? (((int) (timeSec * 5f)) & 1) : 0;
             portrait = zombieSpriteName(obsZombie, fr);
-        } else {
-            body = "点击建筑 · 人类 · 僵尸 查看详情\n建筑：作用 / 产量 / 耐久 / 造价\n角色：会弹出立绘，旁边显示物品 / 武器 / 状态\n拖动平移 · 双指缩放";
+        }
+        // 没有选中对象时收起面板，不再常驻教程文字
+        if (!hasSel) {
+            observePanelRect.setEmpty();
+            return;
         }
 
         float pw = Math.min(dp(hasSel ? 368f : 310f), viewW * (hasSel ? 0.58f : 0.44f));
@@ -2013,6 +2405,7 @@ public class GameView extends View {
         mapDown = false; panning = false; pressing = false;
         if (observeMode) {
             obsBuilding = null; obsHuman = null; obsZombie = null;
+            observeHintTime = 3.2f;
             game.say("观察者模式：点击建筑或人类/僵尸查看详情");
         } else {
             obsBuilding = null; obsHuman = null; obsZombie = null;
@@ -2055,6 +2448,11 @@ public class GameView extends View {
         obsBuilding = kind == 1 ? pb : null;
         obsHuman = kind == 2 ? ph : null;
         obsZombie = kind == 3 ? pz : null;
+        if (kind == 0) {
+            // 点空白：清除选中并收起面板
+            observeHintTime = 0f;
+            observePanelRect.setEmpty();
+        }
     }
 
     // ================== 更新弹窗/提示 ==================
@@ -2312,7 +2710,6 @@ public class GameView extends View {
                     pressing = false;
                     if (!panning && !gestureMoved) {
                         if (observeMode) pickObserve(wxAt(x), wyAt(y));
-                        else if (!creativeMode) game.setRally(wxAt(x), wyAt(y));
                     }
                     panning = false;
                     return true;

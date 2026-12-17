@@ -2236,51 +2236,64 @@ def _noise_tile(seed, base, dark, light, motif, n_wave=3, wave_col=None):
 
 
 def make_rock_tile(seed):
-    """竖着的山岩/悬崖瓦片：顶部亮脊、竖向岩壁条纹、底部阴影与竖裂缝，明显是立起来的高地而不是平地。"""
+    """透明底的崎岖山体瓦片：不规则山脊 + 前坡/亮脊/背光/裂缝/苔藓，
+    叠在草地/林地上形成连绵群山，不再是方格灰墙。"""
     rng = random.Random(seed)
-    img = Image.new("RGBA", (16, 16), (40, 44, 50, 255))
-    base = (108, 114, 120, 255)
-    light = (152, 158, 160, 255)
-    hi = (206, 210, 202, 255)
-    mid = (84, 90, 96, 255)
-    dark = (48, 52, 58, 255)
-    deep = (30, 34, 40, 255)
-    moss = (72, 104, 56, 255)
-    # 每列不等高的山脊，形成参差的顶部轮廓
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    base = (104, 110, 116, 255)
+    light = (146, 152, 154, 255)
+    hi = (198, 204, 198, 255)
+    snow = (224, 230, 226, 255)
+    mid = (80, 86, 92, 255)
+    dark = (46, 50, 56, 255)
+    deep = (28, 32, 38, 255)
+    moss = (66, 96, 52, 255)
+    # 2~3 个高耸、不等高的山峰叠加出不规则山脊（避免变成一条平顶横带）
+    peaks = []
+    for _ in range(rng.randint(2, 3)):
+        peaks.append((rng.uniform(-1, 16), rng.uniform(10, 16), rng.uniform(3.5, 7)))
+    tops = []
     for x in range(16):
-        ridge = 1 + (x * 5 + seed * 3 + rng.randint(0, 1)) % 3
-        crack = (x % 4 == 2) or (rng.random() < 0.12)
-        for y in range(16):
-            if y < ridge:
-                col = deep  # 山脊上方的暗缝（与上一格山脚/阴影衔接）
-            elif y == ridge:
+        env = 0.0
+        for cx, h, w in peaks:
+            env = max(env, h * max(0.0, 1.0 - abs(x - cx) / w))
+        env += rng.uniform(-1.0, 1.0)
+        y_top = max(0, min(9, int(round(16 - env))))
+        tops.append(y_top)
+    # 每列山脊上方的透明区域保持透明，底部连成整片山体
+    for x in range(16):
+        y_top = tops[x]
+        for y in range(y_top, 16):
+            dy = y - y_top
+            col = base
+            if dy == 0:
+                col = snow if (x + seed) % 5 != 0 else hi
+            elif dy == 1:
                 col = hi
-            elif y == ridge + 1:
+            elif dy == 2:
                 col = light
             else:
-                col = base
-                # 竖向岩壁条纹：一列亮一列暗
-                if x % 4 == 0:
+                # 竖向岩理与左亮右暗的坡面
+                if (x + seed) % 4 == 0:
                     col = light
-                elif x % 4 == 3:
+                elif (x + seed) % 4 == 3:
                     col = mid
-                if crack and y > ridge + 1:
-                    col = dark
-                # 右侧背光 + 底部阴影，强调竖直立面
-                if x >= 12 and y > ridge:
+                if x >= 11:
                     col = mid
-                if x >= 15:
+                if x >= 14:
                     col = dark
                 if y >= 12:
                     col = mid if y < 15 else dark
-                if y >= 10 and x >= 10:
-                    col = mid if y < 14 else dark
-                # 横向小岩阶
-                if (x + y * 3 + seed) % 11 == 0 and y > ridge + 2:
+                if y >= 13 and x >= 8:
                     col = dark
+                # 裂缝
+                if rng.random() < 0.08 and dy > 1:
+                    col = dark
+                if (x * 3 + y * 5 + seed) % 17 == 0:
+                    col = deep
             img.putpixel((x, y), col)
-        if rng.random() < 0.35:
-            img.putpixel((x, ridge), moss)
+        if y_top < 8 and rng.random() < 0.22:
+            img.putpixel((x, y_top), moss)
     return img
 
 
@@ -2300,6 +2313,8 @@ def make_world_tiles():
     out["tile_forest_1"] = _noise_tile(312, (62, 114, 50, 255), (46, 92, 38, 255), (82, 136, 62, 255), "forest")
     out["tile_rock_0"] = make_rock_tile(313)
     out["tile_rock_1"] = make_rock_tile(314)
+    out["tile_rock_2"] = make_rock_tile(315)
+    out["tile_rock_3"] = make_rock_tile(316)
     # 木桥
     for fr in range(2):
         g = grid_new(16, 16)

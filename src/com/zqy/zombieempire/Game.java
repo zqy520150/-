@@ -31,7 +31,9 @@ public class Game implements Serializable {
             HUNTER_LODGE, LUMBER_CAMP, DOCK, BARRICADE, BRAZIER, ACADEMY};
     /** 创造模式六边形边长（世界单位，尖顶朝上） */
     public static final float HEX_R = 27f;
-    public static final float TREE_GROW_TIME = 26f;
+    public static final float TREE_GROW_TIME = 60f;
+    public static final float SEED_LIFE = 45f;
+    public static final int MAX_SEEDS = 18;
     public static final float START_MATERIALS = 0f;
     public static final float START_FOOD = 30f;
     public static final float ROAD_CELL = 24f;
@@ -91,6 +93,7 @@ public class Game implements Serializable {
     /** 僵尸只守在自己的聚落附近：索敌/追击半径，超过就回巢（不再全图追杀） */
     public static final float ZOMBIE_SIGHT = 230f;
     public static final float ZOMBIE_LEASH = 320f;
+    public static final float RAID_FIRST_DELAY = 180f, RAID_INTERVAL = 300f, RAID_WARN_TIME = 12f;
 
     // ================== 人类 ==================
     public static final int H_VILLAGER = 0, H_SOLDIER = 1, H_HUNTER = 2, H_SCHOLAR = 3;
@@ -161,18 +164,36 @@ public class Game implements Serializable {
         public float x, y;
         public boolean alive = true;
         public float avoidUntil;
+        public float life = SEED_LIFE;
     }
 
     public static class Zombie implements Serializable {
         public int type, variant, continent, level = 1;
         public float x, y, hp, maxHp;
+        public int nest = -1, slot;
         public float homeX, homeY;
         public float speed, dmg, attackRange, attackInterval, cooldown;
         public float radius, retarget, hitFlash, attackAnim, facing = 1f, animPhase;
         public float vx, vy;
         public float wanderTimer, wanderX, wanderY;
+        /** 尸潮/夜袭：会离开聚落扑向殖民地；受伤或时间到了会撤回聚落 */
+        public boolean raiding;
+        public float raidTime;
+        /** Lv3-4 发现敌人回巢报信 */
+        public boolean reporting;
+        public float reportTimer;
+        /** Lv5-6 重伤撤退 */
+        public boolean retreating;
         public Building targetB;
         public Human targetH;
+        public NestPart targetN;
+        public boolean alive = true;
+    }
+
+    /** 僵尸聚落建筑：墓地出怪、骨塔守卫、骨图腾升级聚落（可被侦察/攻打/清理） */
+    public static class NestPart implements Serializable {
+        public int portal, kind;
+        public float x, y, hp, maxHp, hitFlash;
         public boolean alive = true;
     }
 
@@ -182,6 +203,7 @@ public class Game implements Serializable {
         public float speed, dmg, attackRange, attackInterval, cooldown;
         public float radius, facing = 1f, animT, retarget;
         public Zombie target;
+        public NestPart targetNest;
         public Animal targetAnimal;
         public Building home;
         public float homeX, homeY;
@@ -227,6 +249,7 @@ public class Game implements Serializable {
         public float x, y, speed, dmg, angle, tx, ty;
         public Zombie targetZ;
         public Human targetH;
+        public NestPart targetN;
         public boolean done;
     }
 
@@ -275,8 +298,6 @@ public class Game implements Serializable {
     public float gameTime;
     public int era;
     public int kills, zombiesSpawnedTotal, buildingsLostTotal;
-    public boolean hasRally;
-    public float rallyX, rallyY;
     // 科技树
     public final boolean[] techUnlocked = new boolean[TECH_COUNT];
     public final float[] techProgress = new float[TECH_COUNT];
@@ -301,7 +322,13 @@ public class Game implements Serializable {
     public static final float CRISIS_FIRST_DELAY = 90f, CRISIS_INTERVAL = 210f, CRISIS_DURATION = 40f;
     public int crisisKind = CRISIS_NONE;
     public float crisisTime, crisisCooldown = CRISIS_FIRST_DELAY;
+    public float crisisDamageTimer;
+    public int crisisStartLost;
     public int crisisCount, crisisSurvived;
+    // 定时尸潮夜袭（聚落集结、提前预警）
+    public float raidCooldown = RAID_FIRST_DELAY;
+    public boolean raidWarned;
+    public int raidCount;
     public boolean townHallDestroyed;
     public float townHallX, townHallY;
     public String message = "";
@@ -330,6 +357,8 @@ public class Game implements Serializable {
     public final float[] portalX = new float[World.CONTINENTS * 2];
     public final float[] portalY = new float[World.CONTINENTS * 2];
     public final int[] portalContinent = new int[World.CONTINENTS * 2];
+    public final float[] nestAlert = new float[World.CONTINENTS * 2];
+    public final ArrayList<NestPart> nestParts = new ArrayList<NestPart>();
     public int portalCount = 0;
     public final boolean[] continentActive = new boolean[World.CONTINENTS];
 
@@ -406,20 +435,43 @@ public class Game implements Serializable {
         return false;
     }
 
-    public float foodConsumptionPerSec() { return population() * 0.06f * crisisFoodMul(); }
+    /** 口粮：每人基础 0.06，士兵/猎人/学者还要多消耗（维护费），人口越多消耗越大 */
+    public float foodConsumptionPerSec() {
+        float base = population() * 0.06f
+                + (countHumans(H_SOLDIER) + countHumans(H_HUNTER) + countHumans(H_SCHOLAR)) * 0.02f;
+        return base * crisisFoodMul();
+    }
 
     /** 砍倒一棵成材树能得到的木材（受时代工具与伐木场加成） */
     public int woodPerTree() {
         int extra = Math.min(2, countBuildings(LUMBER_CAMP));
-        return Math.max(1, (int) ((6f + 2f * extra) * toolMul() + 0.5f));
+        return Math.max(1, (int) ((4f + 1f * extra) * toolMul() + 0.5f));
     }
 
     public void say(String s) { message = s; messageTime = 2.6f; }
 
-    public void setRally(float x, float y) {
-        rallyX = clamp(x, 4f, worldW - 4f);
-        rallyY = clamp(y, 4f, worldH - 4f);
-        hasRally = true;
+    /** 聚落警戒（被进攻时回防） */
+    public void alertNest(int portal, float seconds) {
+        if (portal < 0 || portal >= portalCount) return;
+        nestAlert[portal] = Math.max(nestAlert[portal], seconds);
+    }
+
+    public boolean raidWarningActive() { return raidWarned || (raidCooldown > 0f && raidCooldown <= RAID_WARN_TIME); }
+    public int raidSecondsLeft() { return (int) Math.ceil(Math.max(0f, raidCooldown)); }
+
+    /** 按等级给僵尸不同的视野/活动范围：越高越聪明 */
+    public float zombieSight(Zombie z) {
+        if (z.raidTime > 0f) return 380f;
+        if (z.level >= 5) return 300f;
+        if (z.level >= 3) return 250f;
+        return 180f;
+    }
+
+    public float zombieLeash(Zombie z) {
+        if (z.raidTime > 0f) return 1e6f;
+        if (z.level >= 5) return 390f;
+        if (z.level >= 3) return 340f;
+        return 270f;
     }
 
     public boolean onRoadCell(float x, float y) {
@@ -513,11 +565,17 @@ public class Game implements Serializable {
         return 1f;
     }
 
-    public float crisisMoveMul() { return crisisKind == CRISIS_FLOOD ? 0.85f : 1f; }
+    public float crisisMoveMul() {
+        if (crisisKind == CRISIS_FLOOD) return 0.82f;
+        if (crisisKind == CRISIS_COLD) return 0.92f;
+        return 1f;
+    }
 
     /** 浆果 regener 倒计时倍率（<1 表示结果更慢） */
     public float crisisBerryRegenMul() {
-        return (crisisKind == CRISIS_COLD || crisisKind == CRISIS_DROUGHT) ? 0.55f : 1f;
+        if (crisisKind == CRISIS_DROUGHT) return 0.28f;
+        if (crisisKind == CRISIS_COLD) return 0.55f;
+        return 1f;
     }
 
     public static int crisisKindForEra(int era) {
@@ -530,9 +588,9 @@ public class Game implements Serializable {
     public String crisisDesc() {
         switch (crisisKind) {
             case CRISIS_COLD: return "食物消耗 ×1.5、收获减少、浆果结果变慢，注意囤粮";
-            case CRISIS_FLOOD: return "农田/牧场减产一半、行动变慢";
-            case CRISIS_DROUGHT: return "农田/牧场减产、浆果恢复变慢";
-            case CRISIS_HORDE: return "一群僵尸扑向殖民地，让士兵和箭塔迎战！";
+            case CRISIS_FLOOD: return "暴雨泥泞：农田/牧场减产、道路被冲毁、行动变慢";
+            case CRISIS_DROUGHT: return "热浪龟裂：农田/牧场减产、浆果几乎不结果";
+            case CRISIS_HORDE: return "尸潮扑向殖民地，让士兵和箭塔迎战！";
             default: return "";
         }
     }
@@ -540,6 +598,11 @@ public class Game implements Serializable {
     private void updateCrisis(float dt) {
         if (crisisKind != CRISIS_NONE) {
             crisisTime -= dt;
+            crisisDamageTimer -= dt;
+            if (crisisDamageTimer <= 0f) {
+                crisisDamageTimer = 4f;
+                applyCrisisDamage();
+            }
             if (crisisTime <= 0f) endCrisis();
             return;
         }
@@ -551,6 +614,8 @@ public class Game implements Serializable {
         if (awaitingMain) { crisisCooldown = 20f; return; }
         crisisKind = crisisKindForEra(era);
         crisisTime = CRISIS_DURATION + rng.nextFloat() * 8f;
+        crisisDamageTimer = 3f;
+        crisisStartLost = buildingsLostTotal;
         crisisCount++;
         if (crisisKind == CRISIS_HORDE) spawnHordeCrisis();
         say("危机降临：" + CRISIS_NAMES[crisisKind] + "！" + crisisDesc());
@@ -562,17 +627,66 @@ public class Game implements Serializable {
         String nm = CRISIS_NAMES[crisisKind];
         crisisKind = CRISIS_NONE;
         crisisTime = 0f;
-        crisisSurvived++;
+        boolean held = buildingsLostTotal <= crisisStartLost;
+        if (held) {
+            crisisSurvived++;
+            researchPoints += 1f;
+            if (!awaitingMain) say("撑过了" + nm + "，文明从中获得 1 研究点。");
+        } else {
+            if (!awaitingMain) say(nm + "造成了损失，建筑被毁但可以重建；收拾残局重建家园。");
+            messageTime = 3.4f;
+        }
         crisisCooldown = CRISIS_INTERVAL + rng.nextFloat() * 60f;
-        researchPoints += 1f;
-        if (!awaitingMain) say("度过了" + nm + "，文明从中获得 1 研究点。");
+    }
+
+    /** 危机真实效果：会冻伤、毁农田、冲毁道路、让浆果绝收，尸潮则不断增援 */
+    private void applyCrisisDamage() {
+        if (crisisKind == CRISIS_COLD) {
+            // 冻伤：村民/猎人/学者生命缓慢下降但不会直接冻死（最低 1）
+            for (Human h : humans) {
+                if (!h.alive || h.type == H_SOLDIER) continue;
+                if (rng.nextFloat() < 0.35f) {
+                    h.hp = Math.max(1f, h.hp - 1.5f);
+                    h.hitFlash = 0.1f;
+                }
+            }
+        } else if (crisisKind == CRISIS_FLOOD) {
+            damageRandomBuilding(FARM, 6f, RANCH, 4f);
+            // 冲毁一段土路（每 4 秒 1 段）
+            if (road != null && roadCount > 0) {
+                for (int attempt = 0; attempt < 30; attempt++) {
+                    int idx = rng.nextInt(road.length);
+                    if (road[idx] == 0) continue;
+                    road[idx] = 0;
+                    roadCount--;
+                    roadEvents.add(new int[]{idx % roadCols, idx / roadCols});
+                    break;
+                }
+            }
+        } else if (crisisKind == CRISIS_DROUGHT) {
+            damageRandomBuilding(FARM, 4f, RANCH, 2f);
+            // 浆果几乎停止结果
+            for (Berry b : berries) if (b.regen > 0f) b.regen += 2f;
+        } else if (crisisKind == CRISIS_HORDE) {
+            if (aliveZombies() < MAX_ZOMBIES - 2) spawnHordeReinforcement();
+        }
+    }
+
+    private void damageRandomBuilding(int typeA, float dmgA, int typeB, float dmgB) {
+        ArrayList<Building> pool = new ArrayList<Building>();
+        for (Building b : buildings) if (b.alive && (b.type == typeA || b.type == typeB)) pool.add(b);
+        if (pool.isEmpty()) return;
+        Building b = pool.get(rng.nextInt(pool.size()));
+        damageBuilding(b, b.type == typeA ? dmgA : dmgB, null);
+        addDust(b.x, b.y - 8f, 3);
     }
 
     /** 铁器时代尸潮：在殖民地附近生成一小队僵尸（在哨位防御范围内，可被士兵/箭塔迎战） */
     private void spawnHordeCrisis() {
-        int count = 6;
+        int count = 6 + era + Math.min(4, population() / 8);
         int made = 0;
         for (int attempt = 0; attempt < 160 && made < count; attempt++) {
+            if (aliveZombies() >= MAX_ZOMBIES) break;
             float ang = rng.nextFloat() * 6.2832f;
             float rr = (attempt < 100 ? 130f : 70f) + rng.nextFloat() * 70f;
             float px = clamp(townHallX + (float) Math.cos(ang) * rr, 20f, worldW - 20f);
@@ -580,8 +694,126 @@ public class Game implements Serializable {
             if (world.continentAt(px, py) != 0) continue;
             if (!world.isWalkable(px, py) || world.isOcean(px, py)) continue;
             int type = made == 0 ? Z_BRUTE : (made <= 2 ? Z_RUNNER : Z_WALKER);
-            spawnZombieAt(type, px, py, 1, 0, 2);
+            Zombie z = spawnZombieAt(type, px, py, 1, 0, 2 + Math.min(2, era));
+            int nest = nearestNestIndex(0, townHallX, townHallY);
+            if (nest >= 0) {
+                z.nest = nest;
+                z.homeX = portalX[nest]; z.homeY = portalY[nest];
+            }
+            z.raiding = true;
+            z.raidTime = 75f;
+            z.retreating = false;
             made++;
+        }
+        say("尸潮来袭！");
+        messageTime = 3f;
+    }
+
+    private void spawnHordeReinforcement() {
+        int made = 0;
+        for (int attempt = 0; attempt < 80 && made < 2; attempt++) {
+            if (aliveZombies() >= MAX_ZOMBIES) break;
+            float ang = rng.nextFloat() * 6.2832f;
+            float rr = 150f + rng.nextFloat() * 90f;
+            float px = clamp(townHallX + (float) Math.cos(ang) * rr, 20f, worldW - 20f);
+            float py = clamp(townHallY + (float) Math.sin(ang) * rr * 0.8f, 20f, worldH - 20f);
+            if (world.continentAt(px, py) != 0 || !world.isWalkable(px, py) || world.isOcean(px, py)) continue;
+            Zombie z = spawnZombieAt(rng.nextFloat() < 0.35f ? Z_RUNNER : Z_WALKER, px, py, 1, 0, 2 + era);
+            int nest = nearestNestIndex(0, townHallX, townHallY);
+            if (nest >= 0) { z.nest = nest; z.homeX = portalX[nest]; z.homeY = portalY[nest]; }
+            z.raiding = true;
+            z.raidTime = 75f;
+            made++;
+        }
+    }
+
+    /** 定时尸潮夜袭：提前 12 秒预警，从最近的僵尸聚落派队伍扑向殖民地 */
+    private void updateRaids(float dt) {
+        if (awaitingMain) { raidCooldown = Math.max(raidCooldown, 20f); return; }
+        if (raidCooldown > RAID_WARN_TIME) raidWarned = false;
+        raidCooldown -= dt;
+        if (raidCooldown <= RAID_WARN_TIME && raidCooldown > 0f && !raidWarned) {
+            raidWarned = true;
+            say("尸潮夜袭预警：僵尸聚落正在集结，约 " + (int) Math.ceil(raidCooldown) + " 秒后扑来！");
+            messageTime = 3.6f;
+        }
+        if (raidCooldown <= 0f) {
+            startRaid();
+            raidCooldown = RAID_INTERVAL + rng.nextFloat() * 60f;
+            raidWarned = false;
+        }
+    }
+
+    private void startRaid() {
+        int best = -1;
+        float bestD = Float.MAX_VALUE;
+        for (int i = 0; i < portalCount; i++) {
+            if (!continentActive[portalContinent[i]] || !nestCoreAlive(i)) continue;
+            float d = dist(portalX[i], portalY[i], townHallX, townHallY);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best < 0) return;
+        int lvl = Math.max(1, Math.min(6, nestLevel[best]));
+        int count = Math.min(10, 2 + lvl + era + rng.nextInt(2));
+        int made = 0;
+        // 聚落通常离殖民地很远：队伍从聚落出发，在预警结束时已行军到殖民地外围
+        boolean farAway = bestD > 420f;
+        for (int k = 0; k < count; k++) {
+            if (aliveZombies() >= MAX_ZOMBIES) break;
+            float ang = rng.nextFloat() * 6.2832f;
+            float sx, sy;
+            if (farAway) {
+                float rr = 250f + rng.nextFloat() * 80f;
+                sx = clamp(townHallX + (float) Math.cos(ang) * rr, 20f, worldW - 20f);
+                sy = clamp(townHallY + (float) Math.sin(ang) * rr * 0.8f, 20f, worldH - 20f);
+            } else {
+                float rr = 12f + rng.nextFloat() * 40f;
+                sx = portalX[best] + (float) Math.cos(ang) * rr;
+                sy = portalY[best] + (float) Math.sin(ang) * rr * 0.7f;
+            }
+            if (world.continentAt(sx, sy) != portalContinent[best] || !world.isWalkable(sx, sy)) continue;
+            float r = rng.nextFloat();
+            int type = Z_WALKER;
+            if (lvl >= 5 && r < 0.16f) type = Z_SPITTER;
+            else if (lvl >= 4 && r < 0.34f) type = Z_BRUTE;
+            else if (lvl >= 2 && r < 0.6f) type = Z_RUNNER;
+            Zombie z = spawnZombieAt(type, sx, sy, 1, portalContinent[best], Math.min(6, Math.max(2, lvl - (rng.nextFloat() < 0.4f ? 1 : 0))));
+            z.nest = best;
+            z.homeX = portalX[best]; z.homeY = portalY[best];
+            z.raiding = true;
+            z.raidTime = 90f;
+            z.reporting = false;
+            made++;
+        }
+        if (made > 0) {
+            raidCount++;
+            raidWarned = false;
+            say("尸潮夜袭！" + made + " 只僵尸从" + continentName(portalContinent[best]) + "的聚落扑来，守住殖民地！");
+            messageTime = 4f;
+        }
+    }
+
+    /** 维护费：建筑有少量木材维护；受损建筑会自动花木材修复（没有木材就先搁置） */
+    private void updateMaintenance(float dt) {
+        if (awaitingMain) return;
+        int aliveBuildings = 0;
+        for (Building b : buildings) if (b.alive) aliveBuildings++;
+        for (NestPart p : nestParts) if (p.hitFlash > 0f) p.hitFlash -= dt;
+        // 建筑维护：每座每秒 0.003 木材，只从已有木材里扣，不会扣成负数
+        float upkeep = aliveBuildings * 0.003f * dt;
+        if (materials > 0f) materials = Math.max(0f, materials - Math.min(materials, upkeep));
+        // 受损建筑木材自动维修：每 10 点耐久花 1 木材
+        for (Building b : buildings) {
+            if (!b.alive || b.hp >= b.maxHp - 0.01f) continue;
+            if (materials < 0.05f) break;
+            float need = b.maxHp - b.hp;
+            float heal = Math.min(need, 2.5f * dt);
+            float cost = heal / 10f;
+            if (materials < cost) { heal = materials * 10f; cost = materials; }
+            if (heal <= 0f) continue;
+            b.hp += heal;
+            materials -= cost;
+            if (materials < 0f) materials = 0f;
         }
     }
 
@@ -694,6 +926,7 @@ public class Game implements Serializable {
         buildings.clear(); zombies.clear(); humans.clear(); animals.clear(); decor.clear();
         trees.clear(); seeds.clear(); berries.clear();
         projectiles.clear(); decals.clear(); particles.clear(); texts.clear();
+        nestParts.clear();
         ships.clear(); colonies.clear();
         pendingInfects.clear(); roadEvents.clear();
         materials = START_MATERIALS;
@@ -703,7 +936,6 @@ public class Game implements Serializable {
         era = 0;
         gameTime = 0f;
         kills = 0;
-        hasRally = false;
         townHallDestroyed = false;
         message = "";
         messageTime = 0f;
@@ -717,7 +949,9 @@ public class Game implements Serializable {
         weatherKind = WEATHER_NONE; weatherTime = 0f; weatherDay = -1;
         weatherOrdinaryCount = 0; weatherDangerCount = 0;
         crisisKind = CRISIS_NONE; crisisTime = 0f; crisisCooldown = CRISIS_FIRST_DELAY;
+        crisisDamageTimer = 0f; crisisStartLost = 0;
         crisisCount = 0; crisisSurvived = 0;
+        raidCooldown = RAID_FIRST_DELAY; raidWarned = false; raidCount = 0;
 
         portalCount = world.portalCount;
         for (int i = 0; i < portalCount && i < portalX.length; i++) {
@@ -737,6 +971,8 @@ public class Game implements Serializable {
         }
         townHallX = world.siteX[0];
         townHallY = world.siteY[0];
+        for (int i = 0; i < nestAlert.length; i++) nestAlert[i] = 0f;
+        rebuildNestParts();
         seedDecor();
         seedTrees();
         seedBerries();
@@ -780,6 +1016,8 @@ public class Game implements Serializable {
         spawnHuman(H_SOLDIER, home.townHall, x + rng.nextFloat() * 30f - 15f, y + 20f);
         seedResourcesAround(x, y);
         relocatePortalsAway(x, y, 0);
+        rebuildNestParts();
+        for (int i = 0; i < nestAlert.length; i++) nestAlert[i] = 0f;
         initRoads();
         for (int i = 0; i < portalCount; i++) {
             if (portalContinent[i] == 0) nestSpawnTimer[i] = 14f + rng.nextFloat() * 8f;
@@ -1025,14 +1263,24 @@ public class Game implements Serializable {
             addParticle(PART_ICHOR, t.x + rng.nextFloat() * 16f - 8f, t.y - 22f - rng.nextFloat() * 14f,
                     rng.nextFloat() * 20f - 10f, -8f - rng.nextFloat() * 10f);
         }
-        // v0.5：不再每砍一棵树都留一个树桩（以前满地木桩）
-        // 每棵树至少掉 1 颗种子（村民会拾取去种树），有几率多掉 1 颗
-        int drops = 1 + (rng.nextFloat() < 0.35f ? 1 : 0);
+        // 种子会过期、总数有上限；掉落减量（不再满地种子）
+        int aliveSeeds = 0;
+        for (int i = 0; i < seeds.size(); i++) if (seeds.get(i).alive) aliveSeeds++;
+        int drops = 0;
+        // 保证树能延续（每棵最多 1 颗），但地面种子总量有上限、且会过期
+        if (aliveSeeds < MAX_SEEDS * 0.6f) drops = 1;
+        else if (aliveSeeds < MAX_SEEDS && rng.nextFloat() < 0.35f) drops = 1;
         for (int k = 0; k < drops; k++) {
             Seed sd = new Seed();
             sd.x = clamp(t.x + rng.nextFloat() * 16f - 8f + k * 6f, 6f, worldW - 6f);
             sd.y = clamp(t.y + rng.nextFloat() * 10f - 5f, 6f, worldH - 6f);
             seeds.add(sd);
+        }
+        // 超过上限时清掉最老的种子
+        while (seeds.size() > MAX_SEEDS) {
+            boolean removed = false;
+            for (int i = 0; i < seeds.size(); i++) if (seeds.get(i).alive) { seeds.remove(i); removed = true; break; }
+            if (!removed) break;
         }
     }
 
@@ -1048,6 +1296,13 @@ public class Game implements Serializable {
                 continue;
             }
             if (t.grow < TREE_GROW_TIME) t.grow = Math.min(TREE_GROW_TIME, t.grow + dt);
+        }
+        // 种子会慢慢过期（地面不再长期铺满种子）
+        for (int i = seeds.size() - 1; i >= 0; i--) {
+            Seed sd = seeds.get(i);
+            if (!sd.alive) continue;
+            sd.life -= dt;
+            if (sd.life <= 0f) sd.alive = false;
         }
     }
 
@@ -1322,7 +1577,7 @@ public class Game implements Serializable {
                 sb.append("作用：训练士兵（需要食物 ≥ 5）\n");
                 sb.append("每 11 秒 1 名 · 本营上限 2 名 · 全图上限 10 名\n");
                 sb.append("当前本营士兵 ").append(ownHumans(b, H_SOLDIER)).append("/2，全图 " + countHumans(H_SOLDIER) + "/10\n");
-                sb.append("士兵会守在本营附近并巡逻；集结点可指挥他们\n");
+                sb.append("士兵只在本营/市政厅附近巡逻守备（没有集结点）\n");
                 sb.append("居住人口 ").append(ownHumans(b, H_SOLDIER)).append(" · 计时 ")
                         .append(Math.max(0, (int) Math.ceil(b.actionTimer))).append("s");
                 break;
@@ -1350,7 +1605,7 @@ public class Game implements Serializable {
                 break;
             case LUMBER_CAMP:
                 sb.append("作用：提高村民砍树产出（最多计 2 座）\n");
-                sb.append("每座每棵树 +2 木材（当前 +").append(Math.min(2, countBuildings(LUMBER_CAMP)) * 2).append("）\n");
+                sb.append("每座每棵树 +1 木材（当前 +").append(Math.min(2, countBuildings(LUMBER_CAMP))).append("）\n");
                 sb.append("当前每棵树给 ").append(woodPerTree()).append(" 木材（含").append(ERA_TOOLS[era]).append("）\n");
                 sb.append("计入房屋数，扩大建造范围");
                 break;
@@ -1447,7 +1702,7 @@ public class Game implements Serializable {
             sb.append("物品：武器 ").append(soldierWeaponItem()).append(" · 护甲 ").append(soldierArmorItem()).append("\n");
             sb.append("攻击 ").append((int) (h.dmg * toolMul() * techSoldierDamageMul()))
                     .append(" · 间隔 ").append(String.format("%.2f", h.attackInterval)).append("s\n");
-            sb.append("守备：").append(hasRally ? "玩家集结点" : (h.home != null ? B_NAMES[h.home.type] : "市政厅"))
+            sb.append("守备：").append(h.home != null ? B_NAMES[h.home.type] : "市政厅")
                     .append(" · ").append(continentName(h.continent));
         } else if (h.type == H_SCHOLAR) {
             sb.append("身份：").append(researcherName()).append("（").append(ERA_NAMES[era]).append("的科研人员）\n");
@@ -1471,8 +1726,16 @@ public class Game implements Serializable {
 
     public String zombieStatus(Zombie z) {
         if (!z.alive) return "已死亡";
+        if (z.retreating) return "重伤撤回聚落休整";
+        if (z.reporting) return "回巢报信";
+        if (z.raiding) {
+            if (z.targetH != null && z.targetH.alive) return "夜袭追击" + H_NAMES[z.targetH.type];
+            if (z.targetB != null && z.targetB.alive) return "夜袭攻击：" + B_NAMES[z.targetB.type];
+            return "夜袭扑向殖民地";
+        }
         if (z.targetH != null && z.targetH.alive) return "追击" + H_NAMES[z.targetH.type];
         if (z.targetB != null && z.targetB.alive) return "攻击建筑：" + B_NAMES[z.targetB.type];
+        if (z.nest >= 0 && z.nest < portalCount && nestAlert[z.nest] > 0f) return "聚落遇袭，回防";
         if (dist(z.x, z.y, z.homeX, z.homeY) > 55f) return "返回聚落";
         return "守卫聚落";
     }
@@ -1490,7 +1753,23 @@ public class Game implements Serializable {
                 .append(String.format("%.2f", z.attackInterval)).append("s\n");
         sb.append("武器/攻击：").append(Z_WEAPONS[z.type]).append("\n");
         sb.append("状态：").append(zombieStatus(z)).append("\n");
-        sb.append("聚落守卫 · 离出生点 ").append((int) dist(z.x, z.y, z.homeX, z.homeY)).append(" 单位");
+        String role = z.level >= 5 ? "组队夜袭/优先拆箭塔兵营/重伤撤退"
+                : (z.level >= 3 ? "巡逻/发现敌人回巢报信/绕障" : "聚落附近游荡/本能追击");
+        sb.append("智力：Lv.").append(z.level).append(" ").append(role).append("\n");
+        int nest = z.nest;
+        if (nest >= 0 && nest < portalCount) {
+            int guard = 0, totem = 0; boolean core = false;
+            for (NestPart p : nestParts) {
+                if (p.portal != nest || !p.alive) continue;
+                if (p.kind == NEST_SPAWN) core = true;
+                else if (p.kind == NEST_GUARD) guard++;
+                else totem++;
+            }
+            sb.append("所属聚落：Lv.").append(nestLevel[nest]).append(" · 墓地")
+                    .append(core ? "完好" : "已毁").append(" · 骨塔 ").append(guard)
+                    .append(" · 图腾 ").append(totem).append("\n");
+        }
+        sb.append("离聚落 ").append((int) dist(z.x, z.y, z.homeX, z.homeY)).append(" 单位");
         return sb.toString();
     }
 
@@ -1612,6 +1891,8 @@ public class Game implements Serializable {
         spawnHuman(H_SOLDIER, col.townHall, bx + rng.nextFloat() * 30f - 15f, by + 18f);
         seedResourcesAround(bx, by);
         relocatePortalsAway(bx, by, ci);
+        rebuildNestParts();
+        for (int i = 0; i < nestAlert.length; i++) nestAlert[i] = 0f;
         for (int i = 0; i < portalCount; i++) {
             if (portalContinent[i] == ci) nestSpawnTimer[i] = 12f + rng.nextFloat() * 8f;
         }
@@ -1646,7 +1927,12 @@ public class Game implements Serializable {
         boolean grew = false;
         for (int i = 0; i < portalCount; i++) {
             if (!continentActive[portalContinent[i]]) continue;
-            if (nestLevel[i] < wantLevel) { nestLevel[i] = wantLevel; grew = true; }
+            if (!nestCoreAlive(i)) continue;
+            if (nestLevel[i] < wantLevel) {
+                nestLevel[i] = wantLevel;
+                grew = true;
+                ensureNestPartsFor(i, wantLevel);
+            }
         }
         if (grew) {
             say("僵尸聚落慢慢扩建到了 Lv." + wantLevel + "，骨堆越来越多……");
@@ -1654,6 +1940,8 @@ public class Game implements Serializable {
         }
         for (int i = 0; i < portalCount; i++) {
             if (!continentActive[portalContinent[i]]) continue;
+            if (!nestCoreAlive(i)) continue;
+            if (nestAlert[i] > 0f) nestAlert[i] = Math.max(0f, nestAlert[i] - dt);
             nestSpawnTimer[i] -= dt;
             if (nestSpawnTimer[i] > 0f) continue;
             if (aliveZombies() >= MAX_ZOMBIES) { nestSpawnTimer[i] = 2.5f; continue; }
@@ -1673,7 +1961,10 @@ public class Game implements Serializable {
         int level = Math.min(6, lvl + (rng.nextFloat() < 0.25f ? 1 : 0));
         float sx = portalX[portal] + rng.nextFloat() * 44f - 22f;
         float sy = portalY[portal] - 6f - rng.nextFloat() * 16f;
-        spawnZombieAt(type, sx, sy, 1, portalContinent[portal], level);
+        Zombie z = spawnZombieAt(type, sx, sy, 1, portalContinent[portal], level);
+        z.nest = portal;
+        z.homeX = portalX[portal];
+        z.homeY = portalY[portal];
     }
 
     public Zombie spawnZombieAt(int type, float x, float y, int waveForStats, int continent) {
@@ -1704,6 +1995,8 @@ public class Game implements Serializable {
         z.retarget = rng.nextFloat() * 0.4f;
         z.animPhase = rng.nextFloat() * 6.28f;
         z.variant = rng.nextInt(3);
+        z.slot = zombiesSpawnedTotal;
+        z.nest = nearestNestIndex(continent, x, y);
         zombies.add(z);
         zombiesSpawnedTotal++;
         return z;
@@ -1712,6 +2005,107 @@ public class Game implements Serializable {
     /** 测试/调试用：在世界任意位置生成僵尸（自动取所在大陆） */
     public Zombie spawnZombie(int type, float x, float y, int waveForStats) {
         return spawnZombieAt(type, x, y, waveForStats, world.continentAt(x, y));
+    }
+
+    // ================== 僵尸聚落建筑（分工：墓地出怪 / 骨塔守卫 / 图腾升级） ==================
+    public static final int NEST_SPAWN = 0, NEST_GUARD = 1, NEST_TOTEM = 2;
+    private static final float[][] NEST_GUARD_OFF = {{-54f, 0f}, {52f, -6f}, {-32f, 6f}};
+    private static final float[][] NEST_TOTEM_OFF = {{34f, 8f}, {2f, 4f}};
+
+    private void rebuildNestParts() {
+        nestParts.clear();
+        for (int i = 0; i < portalCount; i++) {
+            ensureNestPartsFor(i, Math.max(1, nestLevel[i]));
+        }
+    }
+
+    private void ensureNestPartsFor(int portal, int lvl) {
+        if (portal < 0 || portal >= portalCount) return;
+        int guards = 0, totems = 0;
+        boolean hasCore = false;
+        for (NestPart p : nestParts) {
+            if (p.portal != portal) continue;
+            if (p.kind == NEST_GUARD) guards++;
+            else if (p.kind == NEST_TOTEM) totems++;
+            else if (p.kind == NEST_SPAWN && p.alive) hasCore = true;
+        }
+        if (!hasCore) {
+            // 只在该聚落的墓地从未被摧毁时补建主墓地
+            boolean everCore = false;
+            for (NestPart p : nestParts) if (p.portal == portal && p.kind == NEST_SPAWN) everCore = true;
+            if (!everCore) addNestPart(portal, NEST_SPAWN, portalX[portal], portalY[portal]);
+        }
+        int needGuards = lvl >= 6 ? 3 : (lvl >= 4 ? 2 : (lvl >= 2 ? 1 : 0));
+        int needTotems = lvl >= 5 ? 2 : (lvl >= 3 ? 1 : 0);
+        while (guards < needGuards) {
+            float[] off = NEST_GUARD_OFF[Math.min(guards, NEST_GUARD_OFF.length - 1)];
+            addNestPart(portal, NEST_GUARD, portalX[portal] + off[0], portalY[portal] + off[1]);
+            guards++;
+        }
+        while (totems < needTotems) {
+            float[] off = NEST_TOTEM_OFF[Math.min(totems, NEST_TOTEM_OFF.length - 1)];
+            addNestPart(portal, NEST_TOTEM, portalX[portal] + off[0], portalY[portal] + off[1]);
+            totems++;
+        }
+    }
+
+    private NestPart addNestPart(int portal, int kind, float x, float y) {
+        NestPart p = new NestPart();
+        p.portal = portal; p.kind = kind; p.x = x; p.y = y;
+        p.maxHp = kind == NEST_SPAWN ? 260f : (kind == NEST_GUARD ? 150f : 110f);
+        p.hp = p.maxHp;
+        p.alive = true;
+        nestParts.add(p);
+        return p;
+    }
+
+    public boolean nestCoreAlive(int portal) {
+        boolean any = false;
+        for (NestPart p : nestParts) {
+            if (p.portal != portal || p.kind != NEST_SPAWN) continue;
+            any = true;
+            if (p.alive) return true;
+        }
+        return !any; // 还没生成结构时按存活处理
+    }
+
+    public int nearestNestIndex(int continent, float x, float y) {
+        int best = -1;
+        float bestD = Float.MAX_VALUE;
+        for (int i = 0; i < portalCount; i++) {
+            if (portalContinent[i] != continent) continue;
+            float d = dist(portalX[i], portalY[i], x, y);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+    }
+
+    private NestPart nearestNestPart(float x, float y, float range, int continent) {
+        float best = range * range;
+        NestPart found = null;
+        for (NestPart p : nestParts) {
+            if (!p.alive || p.portal < 0 || p.portal >= portalCount) continue;
+            if (portalContinent[p.portal] != continent) continue;
+            float dx = p.x - x, dy = p.y - y;
+            float d2 = dx * dx + dy * dy;
+            if (d2 <= best) { best = d2; found = p; }
+        }
+        return found;
+    }
+
+    public void damageNestPart(NestPart p, float dmg) {
+        if (p == null || !p.alive) return;
+        p.hp -= dmg;
+        p.hitFlash = 0.14f;
+        alertNest(p.portal, 8f);
+        if (p.hp <= 0f) {
+            p.hp = 0f; p.alive = false;
+            String nm = p.kind == NEST_SPAWN ? "墓地" : (p.kind == NEST_GUARD ? "骨塔" : "图腾");
+            say("摧毁了僵尸聚落的一处" + nm + "！");
+            addDust(p.x, p.y - 12f, 6);
+            for (int i = 0; i < 4; i++) addParticle(PART_ICHOR, p.x + rng.nextFloat() * 20f - 10f,
+                    p.y - 12f, rng.nextFloat() * 20f - 10f, -10f - rng.nextFloat() * 12f);
+        }
     }
 
     public Human spawnHuman(int type, Building home, float x, float y) {
@@ -1789,6 +2183,8 @@ public class Game implements Serializable {
         }
         checkEraAdvance();
         updateCrisis(dt);
+        updateRaids(dt);
+        updateMaintenance(dt);
         int scholars = countHumans(H_SCHOLAR);
         if (scholars > 0) {
             researchPoints += scholars * SCHOLAR_RESEARCH_PER_SEC * researchRateMul() * dt;
@@ -1879,6 +2275,7 @@ public class Game implements Serializable {
                 b.actionTimer -= dt;
                 if (b.actionTimer <= 0f) {
                     Zombie z = nearestZombie(b.x, b.centerY(), 200f, b.continent);
+                    NestPart np = z == null ? nearestNestPart(b.x, b.y, 200f, b.continent) : null;
                     if (z != null) {
                         Projectile p = new Projectile();
                         p.kind = PROJ_ARROW;
@@ -1886,6 +2283,16 @@ public class Game implements Serializable {
                         p.speed = 400f; p.dmg = 13f * toolMul();
                         p.targetZ = z;
                         p.tx = z.x; p.ty = z.y - 8f;
+                        projectiles.add(p);
+                        b.actionTimer = 0.9f;
+                        b.attackAnim = 0.2f;
+                    } else if (np != null) {
+                        Projectile p = new Projectile();
+                        p.kind = PROJ_ARROW;
+                        p.x = b.x; p.y = b.y - B_SPRITE_H[TOWER] * 0.74f;
+                        p.speed = 400f; p.dmg = 13f * toolMul();
+                        p.targetN = np;
+                        p.tx = np.x; p.ty = np.y;
                         projectiles.add(p);
                         b.actionTimer = 0.9f;
                         b.attackAnim = 0.2f;
@@ -2041,9 +2448,8 @@ public class Game implements Serializable {
 
     private void updateSoldier(Human h, float dt) {
         float speedMul = humanSpeedMul(h.x, h.y);
-        // 哨位：玩家设了集结点就守集结点，否则守自己的兵营/市政厅
+        // 哨位：始终守自己的兵营/市政厅（集结点已取消），只在附近巡逻守备
         float postX = h.homeX, postY = h.homeY + (h.home != null ? 14f : 0f);
-        if (hasRally && world.continentAt(rallyX, rallyY) == h.continent) { postX = rallyX; postY = rallyY; }
         h.retarget -= dt;
         if (h.target != null) {
             Zombie z = h.target;
@@ -2057,6 +2463,7 @@ public class Game implements Serializable {
         if (h.retarget <= 0f) {
             h.retarget = 0.35f + rng.nextFloat() * 0.15f;
             h.target = null;
+            h.targetNest = null;
             if (dist(postX, postY, h.x, h.y) <= SOLDIER_LEASH + 20f) {
                 float bestD = Float.MAX_VALUE;
                 for (Zombie z : zombies) {
@@ -2066,6 +2473,33 @@ public class Game implements Serializable {
                     if (d > SOLDIER_SIGHT * 1.3f) continue;
                     if (d < bestD) { bestD = d; h.target = z; }
                 }
+                if (h.target == null) {
+                    NestPart np = nearestNestPart(postX, postY, SOLDIER_SIGHT, h.continent);
+                    if (np != null && dist(postX, postY, np.x, np.y) <= SOLDIER_LEASH) h.targetNest = np;
+                }
+            }
+        }
+        if (h.targetNest != null) {
+            NestPart np = h.targetNest;
+            if (!np.alive || dist(postX, postY, np.x, np.y) > SOLDIER_SIGHT + 40f
+                    || dist(postX, postY, h.x, h.y) > SOLDIER_LEASH + 40f) {
+                h.targetNest = null;
+            } else {
+                float dx = np.x - h.x, dy = np.y - h.y;
+                float d = (float) Math.sqrt(dx * dx + dy * dy);
+                h.facing = dx < 0 ? -1f : 1f;
+                float reach = 16f + 14f;
+                if (d > reach) {
+                    float step = Math.min(h.speed * speedMul * dt, d - reach);
+                    if (d > 0.001f && dist(h.x + dx / d * step, h.y + dy / d * step, postX, postY) <= SOLDIER_LEASH) {
+                        moveHuman(h, dx / d * step, dy / d * step);
+                    }
+                } else if (h.cooldown <= 0f) {
+                    h.cooldown = h.attackInterval;
+                    h.attackAnim = 0.2f;
+                    damageNestPart(np, h.dmg * toolMul() * techSoldierDamageMul());
+                }
+                return;
             }
         }
         if (h.target != null) {
@@ -2135,12 +2569,7 @@ public class Game implements Serializable {
     }
 
     private void moveIdleHuman(Human h, float dt, float speedMul) {
-        float tx, ty;
-        if (hasRally && world.continentAt(rallyX, rallyY) == h.continent) {
-            tx = rallyX; ty = rallyY;
-        } else {
-            tx = h.homeX; ty = h.homeY + (h.home != null ? 14f : 0f);
-        }
+        float tx = h.homeX, ty = h.homeY + (h.home != null ? 14f : 0f);
         float dx = tx - h.x, dy = ty - h.y;
         float d = (float) Math.sqrt(dx * dx + dy * dy);
         if (d > 14f) {
@@ -2422,7 +2851,7 @@ public class Game implements Serializable {
                 if (b == null || !b.alive) { h.jobState = 0; break; }
                 h.workTimer -= dt;
                 if (h.workTimer <= 0f) {
-                    float gain = 2f * toolMul();
+                    float gain = 2f * toolMul() * crisisHarvestMul();
                     food += gain;
                     if (food > 99999f) food = 99999f;
                     b.regen = 26f;
@@ -2698,6 +3127,61 @@ public class Game implements Serializable {
             if (z.attackAnim > 0f) z.attackAnim -= dt;
             if (z.cooldown > 0f) z.cooldown -= dt;
             z.retarget -= dt;
+            z.vx = 0f; z.vy = 0f;
+            float speedMul = world.landSpeedFactor(z.x, z.y);
+            int lvl = z.level;
+            float sight = zombieSight(z);
+            float leash = zombieLeash(z);
+            boolean hasNest = z.nest >= 0 && z.nest < portalCount;
+            float homeD = dist(z.x, z.y, z.homeX, z.homeY);
+
+            // Lv5-6 重伤撤退（撤回聚落休整）
+            if (lvl >= 5 && !z.retreating && z.hp < z.maxHp * 0.32f) {
+                z.retreating = true;
+                z.raiding = false; z.raidTime = 0f;
+                z.targetB = null; z.targetH = null;
+            }
+            if (z.retreating) {
+                if (homeD < 46f) {
+                    z.retreating = false;
+                    z.hp = Math.min(z.maxHp, z.hp + z.maxHp * 0.2f);
+                    z.retarget = 0f;
+                } else {
+                    steerToward(z, z.homeX, z.homeY, z.speed * 0.9f * speedMul * dt, lvl);
+                    continue;
+                }
+            }
+            // 夜袭时间到了：撤回聚落
+            if (z.raidTime > 0f) {
+                z.raidTime -= dt;
+                if (z.raidTime <= 0f) {
+                    z.raiding = false; z.retreating = true;
+                    z.targetB = null; z.targetH = null;
+                    continue;
+                }
+            }
+            // Lv3-4 发现敌人后先回巢报信
+            if (z.reporting) {
+                z.reportTimer -= dt;
+                if (hasNest && homeD < 70f) {
+                    alertNest(z.nest, 9f);
+                    z.reporting = false;
+                    z.retarget = 0f;
+                } else if (z.reportTimer > 0f) {
+                    steerToward(z, z.homeX, z.homeY, z.speed * 1.05f * speedMul * dt, lvl);
+                    continue;
+                } else {
+                    z.reporting = false;
+                }
+            }
+            // 聚落被攻击：正在远处追人的中高阶僵尸回防
+            if (!z.raiding && hasNest && nestAlert[z.nest] > 0f) {
+                if (z.targetB != null && dist(portalX[z.nest], portalY[z.nest], z.targetB.x, z.targetB.y) > 260f) {
+                    z.targetB = null; z.targetH = null;
+                } else if (z.targetH != null && dist(portalX[z.nest], portalY[z.nest], z.targetH.x, z.targetH.y) > 260f) {
+                    z.targetB = null; z.targetH = null;
+                }
+            }
             boolean valid = false;
             if (z.targetB != null) valid = z.targetB.alive;
             else if (z.targetH != null) valid = z.targetH.alive;
@@ -2705,41 +3189,50 @@ public class Game implements Serializable {
                 // 目标跑出索敌/聚落范围就放弃，防止全图追人
                 float tx = z.targetB != null ? z.targetB.x : z.targetH.x;
                 float ty = z.targetB != null ? z.targetB.attackY() : z.targetH.y;
-                if (dist(z.x, z.y, tx, ty) > ZOMBIE_SIGHT * 1.7f
-                        || dist(z.homeX, z.homeY, tx, ty) > ZOMBIE_LEASH) valid = false;
+                if (dist(z.x, z.y, tx, ty) > sight * 1.7f
+                        || dist(z.homeX, z.homeY, tx, ty) > leash) valid = false;
             }
             if (!valid || z.retarget <= 0f) {
+                z.targetB = null; z.targetH = null;
                 acquireTarget(z);
-                z.retarget = 0.55f + rng.nextFloat() * 0.45f;
+                // Lv3-4 看到远处的敌人：先回巢报信，不盲目远追
+                if (lvl >= 3 && lvl <= 4 && !z.raiding && hasNest && nestAlert[z.nest] <= 0f && !z.reporting
+                        && (z.targetB != null || z.targetH != null)) {
+                    float tx = z.targetB != null ? z.targetB.x : z.targetH.x;
+                    float ty = z.targetB != null ? z.targetB.y : z.targetH.y;
+                    if (dist(portalX[z.nest], portalY[z.nest], tx, ty) > 110f) {
+                        z.reporting = true;
+                        z.reportTimer = 5f;
+                        z.targetB = null; z.targetH = null;
+                    }
+                }
+                z.retarget = (lvl >= 5 ? 0.4f : 0.6f) + rng.nextFloat() * 0.35f;
             }
-            z.vx = 0f; z.vy = 0f;
-            float speedMul = world.landSpeedFactor(z.x, z.y);
             if (z.targetB != null && z.targetB.alive) {
                 Building b = z.targetB;
                 moveOrAttackBuilding(z, b.x, b.attackY(), B_RADIUS[b.type], dt, speedMul);
             } else if (z.targetH != null && z.targetH.alive) {
                 moveOrAttackHuman(z, z.targetH, dt, speedMul);
             } else {
-                // 没有目标：在自己的聚落附近慢慢游荡（不再原地站桩/抽搐）
-                float hx = z.homeX, hy = z.homeY;
-                float hdx = z.x - hx, hdy = z.y - hy;
-                float hd = (float) Math.sqrt(hdx * hdx + hdy * hdy);
-                if (hd > ZOMBIE_LEASH - 40f) {
-                    float step = z.speed * 0.5f * speedMul * dt;
-                    moveZombie(z, -hdx / hd * step, -hdy / hd * step);
-                    z.vx = -hdx / hd; z.vy = -hdy / hd;
-                    z.facing = hdx > 0 ? -1f : 1f;
+                if (z.raiding) {
+                    // 夜袭：没有目标时继续扑向殖民地
+                    steerToward(z, townHallX, townHallY, z.speed * speedMul * dt, lvl);
+                } else if (hasNest && nestAlert[z.nest] > 0f && homeD > 60f) {
+                    // 回防
+                    steerToward(z, z.homeX, z.homeY, z.speed * 0.8f * speedMul * dt, lvl);
+                } else if (homeD > leash - 40f) {
+                    steerToward(z, z.homeX, z.homeY, z.speed * 0.55f * speedMul * dt, lvl);
                     z.wanderTimer = Math.min(z.wanderTimer, 0.6f);
                 } else {
+                    // 聚落附近巡逻/游荡：按等级与固定槽位分散站位，不扎堆
                     z.wanderTimer -= dt;
                     if (z.wanderTimer <= 0f) {
-                        z.wanderTimer = 2.6f + rng.nextFloat() * 3.8f;
-                        z.wanderX = hx; z.wanderY = hy;
+                        z.wanderTimer = (lvl >= 3 ? 3.2f : 2.4f) + rng.nextFloat() * 3.4f;
                         for (int k = 0; k < 10; k++) {
-                            float ang = rng.nextFloat() * 6.2832f;
-                            float rr = 24f + rng.nextFloat() * 88f;
-                            float wx = hx + (float) Math.cos(ang) * rr;
-                            float wy = hy + (float) Math.sin(ang) * rr * 0.8f;
+                            float ang = z.slot * 2.39996f + (k + 1) * 1.7f + rng.nextFloat() * 0.9f;
+                            float rr = lvl >= 3 ? (48f + rng.nextFloat() * 80f) : (20f + rng.nextFloat() * 68f);
+                            float wx = z.homeX + (float) Math.cos(ang) * rr;
+                            float wy = z.homeY + (float) Math.sin(ang) * rr * 0.8f;
                             if (world.continentAt(wx, wy) != z.continent) continue;
                             if (!world.isWalkable(wx, wy) || world.isOcean(wx, wy)) continue;
                             if (!walkableLine(z.x, z.y, wx, wy)) continue;
@@ -2747,25 +3240,47 @@ public class Game implements Serializable {
                             break;
                         }
                     }
-                    float dx = z.wanderX - z.x, dy = z.wanderY - z.y;
-                    float d = (float) Math.sqrt(dx * dx + dy * dy);
+                    float d = dist(z.x, z.y, z.wanderX, z.wanderY);
+                    float spd = (lvl >= 3 ? 0.5f : 0.34f) * z.speed * speedMul;
                     if (d > 6f) {
-                        float step = Math.min(z.speed * 0.34f * speedMul * dt, d);
-                        moveZombie(z, dx / d * step, dy / d * step);
-                        z.vx = dx / d; z.vy = dy / d;
-                        z.facing = dx < 0 ? -1f : 1f;
+                        steerToward(z, z.wanderX, z.wanderY, Math.min(spd * dt, d), lvl);
                     } else if (z.wanderTimer > 0.8f) {
                         z.wanderTimer = 0.8f;
                     }
                 }
             }
-            // 拴绳：被引太远就拉回聚落范围内
+            // 拴绳：被引太远就拉回聚落范围内（夜袭和回防除外）
             float hd = dist(z.x, z.y, z.homeX, z.homeY);
-            if (hd > ZOMBIE_LEASH) {
+            if (!z.raiding && hd > leash) {
                 float bx = (z.homeX - z.x) / hd, by = (z.homeY - z.y) / hd;
                 moveZombie(z, bx * (hd - ZOMBIE_LEASH), by * (hd - ZOMBIE_LEASH));
             }
         }
+    }
+
+    /** 带简单绕障的移动：前方被山/水挡住时依次尝试左右偏转 */
+    private boolean steerToward(Zombie z, float tx, float ty, float step, int level) {
+        float dx = tx - z.x, dy = ty - z.y;
+        float d = (float) Math.sqrt(dx * dx + dy * dy);
+        if (d < 0.001f || step <= 0f) return false;
+        if (dx > 0.5f) z.facing = 1f; else if (dx < -0.5f) z.facing = -1f;
+        float base = (float) Math.atan2(dy, dx);
+        float[] offs = (level >= 3)
+                ? new float[]{0f, 0.45f, -0.45f, 0.9f, -0.9f, 1.4f, -1.4f, 1.9f, -1.9f, 2.4f, -2.4f}
+                : new float[]{0f, 0.55f, -0.55f, 1.1f, -1.1f, 1.6f, -1.6f};
+        for (int i = 0; i < offs.length; i++) {
+            float a = base + offs[i];
+            float nx = z.x + (float) Math.cos(a) * step;
+            float ny = z.y + (float) Math.sin(a) * step;
+            nx = clamp(nx, 6f, worldW - 6f);
+            ny = clamp(ny, 6f, worldH - 6f);
+            if (world.isWalkable(nx, ny) && !world.isOcean(nx, ny)) {
+                z.x = nx; z.y = ny;
+                z.vx = (float) Math.cos(a); z.vy = (float) Math.sin(a);
+                return true;
+            }
+        }
+        return moveZombie(z, dx / d * step * 0.5f, dy / d * step * 0.5f);
     }
 
     private void moveOrAttackBuilding(Zombie z, float tx, float ty, float targetRadius, float dt, float speedMul) {
@@ -2776,7 +3291,7 @@ public class Game implements Serializable {
             float r = z.attackRange + targetRadius * 0.4f;
             if (d > r) {
                 float step = z.speed * speedMul * dt;
-                if (d > 0.001f) { moveZombie(z, dx / d * step, dy / d * step); z.vx = dx / d; z.vy = dy / d; }
+                if (d > 0.001f) steerToward(z, tx, ty, step, z.level);
             } else if (z.cooldown <= 0f) {
                 z.cooldown = z.attackInterval;
                 z.attackAnim = 0.25f;
@@ -2787,7 +3302,7 @@ public class Game implements Serializable {
         float reach = 13f + targetRadius;
         if (d > reach) {
             float step = z.speed * speedMul * dt;
-            if (d > 0.001f) { moveZombie(z, dx / d * step, dy / d * step); z.vx = dx / d; z.vy = dy / d; }
+            if (d > 0.001f) steerToward(z, tx, ty, step, z.level);
         } else if (z.cooldown <= 0f) {
             z.cooldown = z.attackInterval;
             z.attackAnim = 0.2f;
@@ -2803,7 +3318,7 @@ public class Game implements Serializable {
             float r = z.attackRange + h.radius;
             if (d > r) {
                 float step = z.speed * speedMul * dt;
-                if (d > 0.001f) { moveZombie(z, dx / d * step, dy / d * step); z.vx = dx / d; z.vy = dy / d; }
+                if (d > 0.001f) steerToward(z, h.x, h.y, step, z.level);
             } else if (z.cooldown <= 0f) {
                 z.cooldown = z.attackInterval;
                 z.attackAnim = 0.25f;
@@ -2814,7 +3329,7 @@ public class Game implements Serializable {
         float reach = 12f + h.radius;
         if (d > reach) {
             float step = z.speed * speedMul * dt;
-            if (d > 0.001f) { moveZombie(z, dx / d * step, dy / d * step); z.vx = dx / d; z.vy = dy / d; }
+            if (d > 0.001f) steerToward(z, h.x, h.y, step, z.level);
         } else if (z.cooldown <= 0f) {
             z.cooldown = z.attackInterval;
             z.attackAnim = 0.2f;
@@ -2842,24 +3357,36 @@ public class Game implements Serializable {
         float best = Float.MAX_VALUE;
         Building bestB = null;
         Human bestH = null;
+        NestPart bestN = null;
         boolean brute = z.type == Z_BRUTE;
         boolean spitter = z.type == Z_SPITTER;
-        float sight2 = ZOMBIE_SIGHT * ZOMBIE_SIGHT;
+        float sight = zombieSight(z);
+        float leash = zombieLeash(z);
+        float sight2 = sight * sight;
+        boolean raider = z.raiding;
+        int lvl = z.level;
         for (Building b : buildings) {
             if (!b.alive || b.continent != z.continent) continue;
-            if (dist(b.x, b.y, z.homeX, z.homeY) > ZOMBIE_LEASH) continue;
+            if (!raider && dist(b.x, b.y, z.homeX, z.homeY) > leash) continue;
             float dx = b.x - z.x, dy = b.attackY() - z.y;
             float d2 = dx * dx + dy * dy;
             if (d2 > sight2) continue;
             float d = (float) Math.sqrt(d2);
             float w = brute ? 0.68f : 1f;
-            if (b.type == TOWN_HALL) w *= 0.95f;
+            if (lvl >= 5) {
+                // 高阶僵尸优先拆箭塔/兵营等威胁，其次市政厅
+                if (b.type == TOWER) w *= 0.5f;
+                else if (b.type == BARRACKS) w *= 0.6f;
+                else if (b.type == TOWN_HALL) w *= 0.8f;
+            } else if (b.type == TOWN_HALL) {
+                w *= 0.95f;
+            }
             float v = d * w;
             if (v < best) { best = v; bestB = b; bestH = null; }
         }
         for (Human h : humans) {
             if (!h.alive || h.continent != z.continent) continue;
-            if (dist(h.x, h.y, z.homeX, z.homeY) > ZOMBIE_LEASH) continue;
+            if (!raider && dist(h.x, h.y, z.homeX, z.homeY) > leash) continue;
             float dx = h.x - z.x, dy = h.y - z.y;
             float d2 = dx * dx + dy * dy;
             if (d2 > sight2) continue;
@@ -2867,6 +3394,10 @@ public class Game implements Serializable {
             float w = spitter ? 0.9f : 1f;
             if (h.type == H_SOLDIER) w *= 0.95f;
             if (brute) w *= 1.05f;
+            if (lvl >= 5) {
+                // 高阶僵尸优先猎杀村民，削弱殖民地劳力
+                if (h.type == H_VILLAGER) w *= 0.8f;
+            }
             float v = d * w;
             if (v < best) { best = v; bestB = null; bestH = h; }
         }
@@ -2946,6 +3477,10 @@ public class Game implements Serializable {
         if (!z.alive) return;
         z.hp -= dmg;
         z.hitFlash = 0.12f;
+        if (z.nest >= 0 && z.nest < portalCount
+                && dist(z.x, z.y, portalX[z.nest], portalY[z.nest]) < 260f) {
+            alertNest(z.nest, 7f);
+        }
         if (z.hp <= 0f) killZombie(z);
     }
 
@@ -2991,7 +3526,8 @@ public class Game implements Serializable {
         blood.life = 24f; blood.maxLife = 24f;
         blood.rotation = rng.nextFloat() * 6.28f;
         addDecal(blood);
-        if (h.type == H_VILLAGER && rng.nextFloat() < 0.35f) {
+        float infectChance = (crisisKind == CRISIS_HORDE) ? 0.6f : 0.35f;
+        if ((h.type == H_VILLAGER || h.type == H_HUNTER) && rng.nextFloat() < infectChance) {
             PendingInfect pi = new PendingInfect();
             pi.x = h.x; pi.y = h.y; pi.delay = 1.6f;
             pendingInfects.add(pi);
@@ -3026,6 +3562,10 @@ public class Game implements Serializable {
                     p.tx = p.targetZ.x; p.ty = p.targetZ.y - 8f;
                 } else if (p.targetZ != null) {
                     projectiles.remove(i); continue;
+                } else if (p.targetN != null && p.targetN.alive) {
+                    p.tx = p.targetN.x; p.ty = p.targetN.y - 10f;
+                } else if (p.targetN != null) {
+                    projectiles.remove(i); continue;
                 }
             } else {
                 if (p.targetH != null && p.targetH.alive) {
@@ -3041,6 +3581,7 @@ public class Game implements Serializable {
             if (d <= step + 5f) {
                 if (p.kind == PROJ_ARROW) {
                     if (p.targetZ != null && p.targetZ.alive) damageZombie(p.targetZ, p.dmg);
+                    else if (p.targetN != null && p.targetN.alive) damageNestPart(p.targetN, p.dmg);
                 } else {
                     if (p.targetH != null && p.targetH.alive) {
                         damageHuman(p.targetH, p.dmg);

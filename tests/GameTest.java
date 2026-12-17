@@ -31,6 +31,7 @@ public class GameTest {
         observerInfoTests();
         techTimeEnvTests();
         crisisTests();
+        newFeatureTests();
         saveLoadTests();
         autoBalanceTests();
         animalTests();
@@ -287,10 +288,10 @@ public class GameTest {
             check(!t.alive, "村民砍倒了一棵树");
             check(sawFlash, "每砍一下树会发白光 (hurtFlash)");
             check(sawFalling, "砍够 3 下先播放倒下动画再消失");
-            check(g.materials >= m0 + 6f, "砍树获得木材 (" + (int) (g.materials - m0) + ")");
+            check(g.materials >= m0 + 4f, "砍树获得木材 (" + (int) (g.materials - m0) + ")");
             boolean sawWoodText = false;
             for (Game.FloatText ft : g.texts) if (ft.text.contains("木材")) sawWoodText = true;
-            check(sawWoodText || g.materials >= m0 + 6f, "有木材飘字提示");
+            check(sawWoodText || g.materials >= m0 + 4f, "有木材飘字提示");
             check(g.seeds.size() > 0, "砍树会掉落种子或已有种子");
         }
         // 种子 → 种植 → 小树长大
@@ -561,6 +562,7 @@ public class GameTest {
         boolean zombieLeashed = true;
         for (Game.Zombie z : g.zombies) {
             if (!z.alive) continue;
+            if (z.raiding) continue; // 夜袭队伍允许离开聚落扑向殖民地
             if (dist(z.x, z.y, z.homeX, z.homeY) > Game.ZOMBIE_LEASH + 1f) zombieLeashed = false;
         }
         check(zombieLeashed, "僵尸被拴在自己的聚落附近");
@@ -788,6 +790,106 @@ public class GameTest {
         boolean allDistinct = true;
         for (int k = 1; k < 5; k++) if (!seen[k]) allDistinct = false;
         check(allDistinct, "四个时代分别有不同危机：寒潮/洪水/旱灾/尸潮");
+    }
+
+    static void newFeatureTests() {
+        section("v0.8：取消集结点 / 僵尸智力 / 种子过期 / 木材与维护 / 夜袭");
+        // 集结点彻底移除
+        boolean rallyField = false, rallyMethod = false;
+        for (java.lang.reflect.Field f : Game.class.getFields()) if (f.getName().contains("ally")) rallyField = true;
+        for (java.lang.reflect.Method m : Game.class.getMethods()) if (m.getName().equals("setRally")) rallyMethod = true;
+        check(!rallyField && !rallyMethod, "集结点字段/接口已删除");
+
+        // 树成长约 60 秒
+        check(Game.TREE_GROW_TIME >= 55f && Game.TREE_GROW_TIME <= 65f,
+                "树木成长时间约 60 秒（" + Game.TREE_GROW_TIME + "s）");
+
+        // 种子会过期、总数有上限
+        Game gs = started(12345L);
+        Game.Seed old = new Game.Seed();
+        old.x = gs.townHallX + 40f; old.y = gs.townHallY + 40f; old.life = 0.1f;
+        gs.seeds.add(old);
+        for (int i = 0; i < 60; i++) {
+            Game.Seed extra = new Game.Seed();
+            extra.x = gs.townHallX + 60f + (i % 5) * 8f; extra.y = gs.townHallY + 60f;
+            extra.life = 50f;
+            gs.seeds.add(extra);
+        }
+        for (int i = 0; i < 8; i++) gs.update(0.05f);
+        check(!old.alive, "种子会过期消失");
+        try {
+            java.lang.reflect.Method m = Game.class.getDeclaredMethod("finishFellTree", Game.Tree.class);
+            m.setAccessible(true);
+            Game.Tree tree = gs.trees.get(0);
+            m.invoke(gs, tree);
+            check(gs.seeds.size() <= Game.MAX_SEEDS, "种子总数有上限（" + gs.seeds.size() + "/" + Game.MAX_SEEDS + "）");
+        } catch (Throwable e) {
+            check(false, "种子上限检测失败：" + e);
+        }
+
+        // 木材收益：基础 4，伐木场每座 +1，最多计 2 座
+        Game gw = started(12345L);
+        check(gw.woodPerTree() == 4, "基础每棵树 4 木材（" + gw.woodPerTree() + "）");
+        gw.materials = 999f; gw.decor.clear();
+        for (int i = 0; i < 3; i++) {
+            float[] s = findSpecialSpot(gw, Game.LUMBER_CAMP);
+            if (s != null) gw.tryPlaceSpecial(Game.LUMBER_CAMP, s[0], s[1]);
+        }
+        check(gw.countBuildings(Game.LUMBER_CAMP) >= 2 && gw.woodPerTree() == 6,
+                "伐木场每座 +1 木材、最多计 2 座（当前 " + gw.woodPerTree() + "）");
+
+        // 维护费：士兵/猎人/学者额外消耗食物；受损建筑自动花木材维修
+        Game gm = started(12345L);
+        float food0 = gm.foodConsumptionPerSec();
+        gm.spawnHuman(Game.H_SOLDIER, gm.colonies.get(0).townHall, gm.townHallX + 20f, gm.townHallY + 20f);
+        check(gm.foodConsumptionPerSec() > food0, "士兵持续额外消耗食物（维护费）");
+        Game.Building th = gm.colonies.get(0).townHall;
+        th.hp = th.maxHp - 40f;
+        gm.materials = 100f;
+        float hp0 = th.hp, wood0 = gm.materials;
+        for (int i = 0; i < 10; i++) gm.update(0.05f);
+        check(th.hp > hp0 && gm.materials < wood0, "受损建筑会自动花木材维修");
+
+        // 僵尸智力：等级越高视野/活动范围越大，聚落分工建筑存在
+        Game gz = started(12345L);
+        Game.Zombie z1 = gz.spawnZombieAt(Game.Z_WALKER, gz.townHallX + 500f, gz.townHallY, 1, 0, 1);
+        Game.Zombie z6 = gz.spawnZombieAt(Game.Z_WALKER, gz.townHallX + 500f, gz.townHallY, 1, 0, 6);
+        check(gz.zombieSight(z6) > gz.zombieSight(z1) && gz.zombieLeash(z6) > gz.zombieLeash(z1),
+                "高等级僵尸视野与活动范围更大");
+        check(gz.zombieSummary(z6).contains("组队夜袭") && gz.zombieSummary(z1).contains("游荡"),
+                "观察者面板显示僵尸智力分工");
+        gz.gameTime = 600f;
+        gz.update(0.05f);
+        int activePortal = -1;
+        for (int i = 0; i < gz.portalCount; i++) {
+            if (gz.continentActive[gz.portalContinent[i]]) { activePortal = i; break; }
+        }
+        boolean hasCore = false, hasGuard = false, hasTotem = false;
+        for (Game.NestPart p : gz.nestParts) {
+            if (p.portal != activePortal || !p.alive) continue;
+            if (p.kind == Game.NEST_SPAWN) hasCore = true;
+            else if (p.kind == Game.NEST_GUARD) hasGuard = true;
+            else hasTotem = true;
+        }
+        check(hasCore && hasGuard && hasTotem, "僵尸聚落有墓地/骨塔/图腾分工建筑");
+        Game.NestPart core = null;
+        for (Game.NestPart p : gz.nestParts) if (p.portal == activePortal && p.kind == Game.NEST_SPAWN) { core = p; break; }
+        if (core != null) {
+            float hp = core.hp;
+            gz.damageNestPart(core, 20f);
+            check(core.hp < hp && gz.nestAlert[activePortal] > 0f, "聚落建筑可被攻打并触发回防警戒");
+        }
+
+        // 定时夜袭：提前预警倒计时，倒计时结束从最近聚落派队伍
+        Game gr = started(12345L);
+        gr.raidCooldown = 5f;
+        gr.update(0.05f);
+        check(gr.raidWarningActive(), "定时尸潮夜袭会提前倒计时预警");
+        gr.raidCooldown = 0f;
+        gr.update(0.05f);
+        boolean raiding = false;
+        for (Game.Zombie z : gr.zombies) if (z.alive && z.raiding) raiding = true;
+        check(gr.raidCount >= 1 && raiding, "夜袭倒计时结束会派出智能僵尸队伍");
     }
 
     static void saveLoadTests() {
@@ -1038,7 +1140,7 @@ public class GameTest {
         g.techUnlocked[Game.TECH_GRIND_STONE] = true;
         g.update(0.05f);
         check(g.era >= 1, "人口/房屋 + 领悟磨制石器后进入新石器时代");
-        check(g.woodPerTree() >= 7, "工具升级后砍树得到更多木材 (" + g.woodPerTree() + ")");
+        check(g.woodPerTree() >= 5, "工具升级后砍树得到更多木材 (" + g.woodPerTree() + ")");
     }
 
     static void passiveNoFailureTests() {
