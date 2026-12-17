@@ -311,10 +311,15 @@ public class GameTest {
             g.food = 100f;
             v.jobState = 3; v.targetSeed = sd; v.targetTree = null; v.targetBerry = null; v.workB = null;
             int beforeTrees = g.trees.size();
+            java.util.HashSet<Game.Tree> beforeSet = new java.util.HashSet<Game.Tree>(g.trees);
             boolean planted = false;
             for (int i = 0; i < 160 && !planted; i++) {
                 g.update(0.05f);
-                if (!sd.alive && g.trees.size() > beforeTrees) planted = true;
+                if (!sd.alive) {
+                    for (Game.Tree nt : g.trees) {
+                        if (!beforeSet.contains(nt)) { planted = true; break; }
+                    }
+                }
             }
             check(planted, "村民会拾取种子并种下一棵新树");
         }

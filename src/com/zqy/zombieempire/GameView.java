@@ -4,8 +4,10 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
@@ -62,6 +64,16 @@ public class GameView extends View {
     private static final int BG_TILE_PX = 48;
     private static final int CHUNK_TILES = 8;
     private static final int OVERVIEW_PX = 8;
+    private static final int LOW_TILE_PX = 12;
+    private static final int LOW_CHUNK_TILES = 32;
+    /** 远景概览只在这一屏每格像素以下才启用（比旧版 9px 更晚切概览）。 */
+    private static final float FAR_TILE_PX = 6f;
+    /** 每格显示像素小于此值时改用 12px/格的低精度分块，继续保留地形细节和山体/水波。 */
+    private static final float DETAIL_MIN_TILE_PX = 20f;
+    /** 海岸平滑场每格采样数（用于自然海岸线、沙滩边、岸边浪花）。 */
+    private static final int FIELD_STEP = 4;
+    /** 河道距离场分辨率（每格采样数），用于生成等宽、连续、圆滑转弯的河道。 */
+    private static final int RIVER_F = 6;
     private float worldW = 1000f, worldH = 1000f;
     private float minZoom = DEFAULT_MIN_ZOOM;
 
@@ -70,6 +82,34 @@ public class GameView extends View {
             return size() > 128;
         }
     };
+    private final LinkedHashMap<Long, Bitmap> lowChunkCache = new LinkedHashMap<Long, Bitmap>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<Long, Bitmap> eldest) {
+            return size() > 128;
+        }
+    };
+    private boolean usingLowLod = false;
+    private Bitmap emptyChunk;
+    private Bitmap seaBaseBmp;
+    /** 海岸/陆地平滑场：byte 0..255 陆地覆盖度，FIELD_STEP 采样/格。 */
+    private byte[] landField;
+    private int fieldW, fieldH;
+    /** 与 landField 同尺寸的平滑地形颜色（0xFFRRGGBB），用于海岸沙滩过渡与溢出色。 */
+    private int[] fieldColor;
+    /** 河道距离场（每格 RIVER_F 采样；离河道中心线的距离，单位：格）。 */
+    private byte[] riverField;
+    private int riverFieldW, riverFieldH;
+    /** 每格河道半宽（0.01 格，经扩张，供河道渲染按下游位置渐变宽度）。 */
+    private byte[] riverWidthField;
+    private int[] riverWaterPx;
+    private int riverWaterW, riverWaterH;
+    private final HashMap<String, Bitmap> lowSprites = new HashMap<String, Bitmap>();
+    private BitmapShader[] seaShaderA, seaShaderB;
+    private final Matrix shaderMatrix = new Matrix();
+    private final Paint filteredPix = new Paint();
+    private final Paint seaPaintA = new Paint();
+    private final Paint seaPaintB = new Paint();
+    private final Paint flowPaint = new Paint();
+    private final Paint chunkFilterPaint = new Paint();
     private Bitmap minimapBmp;
     private Bitmap overviewBmp;
     // 开始界面 / 存档
@@ -212,11 +252,13 @@ public class GameView extends View {
             "tile_rock_hi_0", "tile_rock_hi_1", "tile_rock_hi_2", "tile_rock_hi_3",
             "tile_bridge_hi_0", "tile_bridge_hi_1",
             "fx_rain", "fx_snow", "fx_fog", "fx_wind", "fx_heat", "fx_flood", "fx_crack",
-            "fx_ember", "fx_frost", "fx_horde", "ui_btn_gold", "ui_btn_dark", "start_bg"};
+            "fx_ember", "fx_frost", "fx_horde", "ui_btn_gold", "ui_btn_dark", "start_bg",
+            "riverflow", "river_water"};
 
     private static final String[] HUMAN_SPRITES = buildHumanSpriteNames();
     private static final String[] MOUNTAIN_HI_SPRITES = buildMountainSpriteNames();
-    private static final String[] WATER_ANIM_SPRITES = buildWaterSpriteNames();
+    private static final String[] SEA_WAVE_SPRITES = buildSeaWaveSpriteNames();
+    private static final String[] MOUNTAIN_RANGE_SPRITES = buildMountainRangeSpriteNames();
 
     private static String[] buildMountainSpriteNames() {
         ArrayList<String> out = new ArrayList<String>();
@@ -226,12 +268,15 @@ public class GameView extends View {
         return out.toArray(new String[0]);
     }
 
-    private static String[] buildWaterSpriteNames() {
+    private static String[] buildSeaWaveSpriteNames() {
         ArrayList<String> out = new ArrayList<String>();
-        String[] kinds = {"deep", "ocean", "shallow", "river"};
-        for (String k : kinds) {
-            for (int f = 0; f < 8; f++) out.add("water8_" + k + "_0_" + f);
-        }
+        for (int f = 0; f < 8; f++) out.add("sea_wave_" + f);
+        return out.toArray(new String[0]);
+    }
+
+    private static String[] buildMountainRangeSpriteNames() {
+        ArrayList<String> out = new ArrayList<String>();
+        for (int v = 0; v < MountainMasks.VARIANTS; v++) out.add("mountain_range_hi_" + v);
         return out.toArray(new String[0]);
     }
     private static String[] buildHumanSpriteNames() {
@@ -267,13 +312,12 @@ public class GameView extends View {
     private static final int C_WOOD = 0xFFE8D3A8;
     private static final int C_FOOD = 0xFFF2B57A;
     private static final String ANNOUNCEMENT =
-            "v0.11.0 更新：\n"
-            + "1. 海水再次升级：384px 大范围 8 帧无缝水波，海浪更大更自然；河流改用独立横向流纹，不再和海面一样像水坑。\n"
-            + "2. 远景 LOD 延后：更远缩放才切到简化概览，且提高分块缓存上限，保留更多细节。\n"
-            + "3. 山体更自然：世界生成时给岩石柱顶加不规则山脊隆起，山体拼块外侧切斜坡，不再是正方块；碰撞范围与贴图同步。\n"
-            + "4. 修复草地上的树叶纹：林下地面改成深色草地+草叶+少量落叶。\n"
-            + "5. 村民/士兵寻路：报警和追击遇山/水会 BFS 绕行；村民必须跑到士兵/兵营面前才发出警报，士兵随后才出动；士兵目标不再频繁清空重选，尸潮时不抽搐。\n"
-            + "6. 村民分离：角色之间保持间距，且同一棵树/果丛/农田只派一个村民，避免重叠和同步砍树采果。";
+            "v0.12.0 更新：\n"
+            + "1. 海面重做：8 帧 640px 无缝波浪贴图，叠加平滑水深渐变与动态波浪着色器，深浅水过渡、波光与岸边浪花更自然。\n"
+            + "2. 河流重做：按高程和汇水量模拟树枝状水系，河流顺地势流入大海，低洼处形成湖泊；河道按距离场画成连续弯曲、上游细下游宽的河流，流纹沿流向流动，入海口不再拖着一条河岸进海。\n"
+            + "3. 山脉重做：整张地图只保留一条连绵大山脉，多张 512×384 高清山体首尾重叠成一座大山，带山脊、主峰、雪线、岩层、山脚松林与羽化边缘；山体不透明范围与 8 子格/格精细碰撞一致，生物不能进山，建筑/树/果丛也不会压山。\n"
+            + "4. 远景 LOD 延后：新增 12px/格低精度分块，概览只在更远缩放（每格 6px 以下）才启用。\n"
+            + "5. 保持寻路、报警、士兵不抽搐、村民分离与目标占用等修复；测试 228 项全部通过。";
 
     public GameView(Context context) {
         super(context);
@@ -282,6 +326,12 @@ public class GameView extends View {
             versionName = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
         } catch (Throwable ignored) {}
         pix.setFilterBitmap(false); pix.setAntiAlias(false);
+        filteredPix.setFilterBitmap(true); filteredPix.setAntiAlias(false); filteredPix.setDither(true);
+        chunkFilterPaint.setFilterBitmap(true); chunkFilterPaint.setAntiAlias(false);
+        seaPaintA.setFilterBitmap(true); seaPaintA.setAntiAlias(false); seaPaintA.setDither(true);
+        seaPaintB.setFilterBitmap(true); seaPaintB.setAntiAlias(false); seaPaintB.setDither(true);
+        seaPaintB.setAlpha(150);
+        flowPaint.setFilterBitmap(true); flowPaint.setAntiAlias(false);
         flashPix.setFilterBitmap(false); flashPix.setAntiAlias(false);
         flashPix.setColorFilter(new PorterDuffColorFilter(0x88FFFFFF, PorterDuff.Mode.SRC_ATOP));
         iconPaint.setFilterBitmap(false); iconPaint.setAntiAlias(false);
@@ -293,6 +343,7 @@ public class GameView extends View {
         hedgeStroke.setStyle(Paint.Style.STROKE);
         textPaint.setTypeface(boldFace);
         shadowBmp = makeShadow();
+        emptyChunk = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
         loadSprites();
     }
 
@@ -310,7 +361,8 @@ public class GameView extends View {
         for (String n : ALL_SPRITES) names.add(n);
         for (String n : HUMAN_SPRITES) names.add(n);
         for (String n : MOUNTAIN_HI_SPRITES) names.add(n);
-        for (String n : WATER_ANIM_SPRITES) names.add(n);
+        for (String n : SEA_WAVE_SPRITES) names.add(n);
+        for (String n : MOUNTAIN_RANGE_SPRITES) names.add(n);
         for (String n : names) {
             try {
                 InputStream in = getContext().getAssets().open("sprites/" + n + ".png");
@@ -555,8 +607,402 @@ public class GameView extends View {
     private void buildWorldCaches() {
         if (world == null) return;
         chunkCache.clear();
+        lowChunkCache.clear();
+        buildSeaAndCoastCaches();
+        buildRiverWaterCache();
+        buildLowSprites();
+        buildSeaShaders();
+    }
+
+    private static boolean isSeaCell(byte t) { return World.isOceanTerrain(t); }
+
+    /** 海面平滑水深底色 + 海岸/陆地平滑场（自然海岸线、沙滩过渡与岸边浪花的依据）。 */
+    private void buildSeaAndCoastCaches() {
+        int cols = world.cols, rows = world.rows;
+        int n = cols * rows;
+        int[] depth = new int[n];
+        java.util.Arrays.fill(depth, 9999);
+        int[] q = new int[n];
+        int head = 0, tail = 0;
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                int id = r * cols + c;
+                if (!isSeaCell(world.terrainCell(c, r))) {
+                    depth[id] = 0;
+                    q[tail++] = id;
+                }
+            }
+        }
+        int[] ddc = {1, -1, 0, 0}, ddr = {0, 0, 1, -1};
+        while (head < tail) {
+            int cur = q[head++];
+            int c = cur % cols, r = cur / cols;
+            if (depth[cur] >= 60) continue;
+            for (int k = 0; k < 4; k++) {
+                int nc = c + ddc[k], nr = r + ddr[k];
+                if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+                int ni = nr * cols + nc;
+                if (depth[ni] > depth[cur] + 1) {
+                    depth[ni] = depth[cur] + 1;
+                    q[tail++] = ni;
+                }
+            }
+        }
+        boolean[] cellLand = new boolean[n];
+        int[] cellColor = new int[n];
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                int id = r * cols + c;
+                byte t = world.terrainCell(c, r);
+                cellLand[id] = !isSeaCell(t);
+                cellColor[id] = landPalette(t);
+            }
+        }
+        fieldW = cols * FIELD_STEP + 1;
+        fieldH = rows * FIELD_STEP + 1;
+        landField = new byte[fieldW * fieldH];
+        fieldColor = new int[fieldW * fieldH];
+        int bw = cols * FIELD_STEP, bh = rows * FIELD_STEP;
+        int[] seaBuf = new int[bw * bh];
+        long seed = world.seed;
+        int SAND_R = 204, SAND_G = 183, SAND_B = 134;
+        for (int j = 0; j < fieldH; j++) {
+            float v = j / (float) FIELD_STEP;
+            float sy = v - 0.5f;
+            int r0 = (int) Math.floor(sy);
+            float fy = sy - r0;
+            fy = fy * fy * (3f - 2f * fy);
+            for (int i = 0; i < fieldW; i++) {
+                float u = i / (float) FIELD_STEP;
+                float sx = u - 0.5f;
+                int c0 = (int) Math.floor(sx);
+                float fx = sx - c0;
+                fx = fx * fx * (3f - 2f * fx);
+                float landSum = 0f, rSum = 0f, gSum = 0f, bSum = 0f;
+                float dSum = 0f, dWeight = 0f;
+                for (int dy = 0; dy < 2; dy++) {
+                    for (int dx = 0; dx < 2; dx++) {
+                        int cc = c0 + dx, rr = r0 + dy;
+                        if (cc < 0 || rr < 0 || cc >= cols || rr >= rows) continue;
+                        float w = (dx == 0 ? 1f - fx : fx) * (dy == 0 ? 1f - fy : fy);
+                        int id = rr * cols + cc;
+                        dSum += w * depth[id];
+                        dWeight += w;
+                        if (!cellLand[id]) continue;
+                        int col = cellColor[id];
+                        landSum += w;
+                        rSum += w * ((col >> 16) & 255);
+                        gSum += w * ((col >> 8) & 255);
+                        bSum += w * (col & 255);
+                    }
+                }
+                float nz = vnoise2(u * 0.55f, v * 0.55f, seed + 91L) * 0.65f
+                        + vnoise2(u * 1.65f, v * 1.65f, seed + 133L) * 0.35f;
+                float land = landSum + (nz - 0.5f) * 0.22f;
+                land = clamp(land, 0f, 1f);
+                int idx = j * fieldW + i;
+                landField[idx] = (byte) (int) (land * 255f);
+                int rawR = SAND_R, rawG = SAND_G, rawB = SAND_B;
+                if (landSum > 0.001f) {
+                    rawR = (int) (rSum / landSum);
+                    rawG = (int) (gSum / landSum);
+                    rawB = (int) (bSum / landSum);
+                }
+                float edge = 1f - smooth01((land - 0.72f) / 0.18f);
+                edge = clamp(edge, 0f, 1f) * 0.82f;
+                int sn = (int) ((nz - 0.5f) * 16f);
+                int sr = clampInt(SAND_R + sn, 0, 255), sg = clampInt(SAND_G + sn, 0, 255), sb = clampInt(SAND_B + sn, 0, 255);
+                int er = (int) (rawR + (sr - rawR) * edge);
+                int eg = (int) (rawG + (sg - rawG) * edge);
+                int eb = (int) (rawB + (sb - rawB) * edge);
+                fieldColor[idx] = (clampInt(er, 0, 255) << 16) | (clampInt(eg, 0, 255) << 8) | clampInt(eb, 0, 255);
+                if (i < bw && j < bh) {
+                    float d = dWeight > 0.001f ? dSum / dWeight : 40f;
+                    float wn = vnoise2(u * 0.9f + 17f, v * 0.9f + 9f, seed + 211L) * 0.6f
+                            + vnoise2(u * 2.4f, v * 2.4f, seed + 277L) * 0.4f;
+                    seaBuf[j * bw + i] = 0xFF000000 | seaColor(d, wn);
+                }
+            }
+        }
+        seaBaseBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.RGB_565);
+        seaBaseBmp.setPixels(seaBuf, 0, bw, 0, 0, bw, bh);
+        buildRiverDistanceField();
+        buildOverview(depth);
+    }
+
+    private void buildRiverWaterCache() {
+        Bitmap b = sprites.get("river_water");
+        if (b == null) { riverWaterPx = null; return; }
+        riverWaterW = b.getWidth();
+        riverWaterH = b.getHeight();
+        riverWaterPx = new int[riverWaterW * riverWaterH];
+        b.getPixels(riverWaterPx, 0, riverWaterW, 0, 0, riverWaterW, riverWaterH);
+    }
+
+    private static int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+    private static float smooth01(float t) {
+        if (t <= 0f) return 0f;
+        if (t >= 1f) return 1f;
+        return t * t * (3f - 2f * t);
+    }
+
+    private int landPalette(byte t) {
+        switch (t) {
+            case World.BEACH: return 0xCCB486;
+            case World.FOREST: return 0x325A30;
+            case World.ROCK: return 0x646E68;
+            case World.GRAVE: return 0x5E6654;
+            case World.RIVER: return 0x3E8E9A;
+            case World.BRIDGE: return 0x8A6A48;
+            default: return 0x4E7E3C;
+        }
+    }
+
+    /** 海水颜色：岸边浅青绿 -> 浅海蓝 -> 外海深蓝（平滑渐变）。 */
+    private static int seaColor(float d, float noise) {
+        float[] stops = {0f, 1.5f, 3f, 5f, 8f, 13f, 22f};
+        int[][] cols = {
+                {112, 198, 188}, {70, 166, 170}, {44, 132, 152}, {28, 100, 132},
+                {18, 74, 110}, {12, 52, 88}, {8, 38, 70}
+        };
+        int seg = 0;
+        while (seg < stops.length - 2 && d > stops[seg + 1]) seg++;
+        float t = clamp((d - stops[seg]) / (stops[seg + 1] - stops[seg]), 0f, 1f);
+        int r = (int) (cols[seg][0] + (cols[seg + 1][0] - cols[seg][0]) * t);
+        int g = (int) (cols[seg][1] + (cols[seg + 1][1] - cols[seg][1]) * t);
+        int b = (int) (cols[seg][2] + (cols[seg + 1][2] - cols[seg][2]) * t);
+        r = clampInt(r + (int) ((noise - 0.5f) * 14f), 0, 255);
+        g = clampInt(g + (int) ((noise - 0.5f) * 18f), 0, 255);
+        b = clampInt(b + (int) ((noise - 0.5f) * 22f), 0, 255);
+        return (r << 16) | (g << 8) | b;
+    }
+
+    private static float hashF(int x, int y, long seed) {
+        long n = x * 374761393L + y * 668265263L + seed * 1442695040888963407L;
+        n = (n ^ (n >>> 13)) * 1274126177L;
+        n = n ^ (n >>> 16);
+        return (n & 0xFFFFFF) / 16777215f;
+    }
+
+    private static float vnoise2(float x, float y, long seed) {
+        int xi = (int) Math.floor(x), yi = (int) Math.floor(y);
+        float fx = x - xi, fy = y - yi;
+        float ux = fx * fx * (3f - 2f * fx), uy = fy * fy * (3f - 2f * fy);
+        float a = hashF(xi, yi, seed), b = hashF(xi + 1, yi, seed);
+        float c = hashF(xi, yi + 1, seed), d = hashF(xi + 1, yi + 1, seed);
+        float top = a + (b - a) * ux;
+        float bot = c + (d - c) * ux;
+        return top + (bot - top) * uy;
+    }
+
+    private void drawRiverSegment(float[] dist, int rw, int rh, float x0, float y0, float x1, float y1) {
+        float dx = x1 - x0, dy = y1 - y0;
+        float len = (float) Math.sqrt(dx * dx + dy * dy);
+        int steps = Math.max(2, (int) Math.ceil(len * RIVER_F * 2.5f));
+        for (int s = 0; s <= steps; s++) {
+            float t = s / (float) steps;
+            int ix = Math.round((x0 + dx * t) * RIVER_F);
+            int iy = Math.round((y0 + dy * t) * RIVER_F);
+            if (ix >= 0 && iy >= 0 && ix < rw && iy < rh) dist[iy * rw + ix] = 0f;
+        }
+    }
+
+    /**
+     * 河道中心线距离场：把河流格中心连成线段（含入海/入湖口），再做 8 邻域 chamfer 距离变换。
+     * 结果是一条等宽、转弯圆滑、在任何拐角/斜向连接处都不会断开的自然河道。
+     */
+    private void buildRiverDistanceField() {
+        int cols = world.cols, rows = world.rows;
+        riverFieldW = cols * RIVER_F + 1;
+        riverFieldH = rows * RIVER_F + 1;
+        int rw = riverFieldW, rh = riverFieldH, n = rw * rh;
+        buildRiverWidthField(cols, rows);
+        float[] dist = new float[n];
+        java.util.Arrays.fill(dist, 1e9f);
+        int[] dc = {1, -1, 0, 0, 1, 1, -1, -1};
+        int[] dr = {0, 0, 1, -1, 1, -1, 1, -1};
+        int nCells = cols * rows;
+        boolean hasDirs = world.riverFlowDir != null;
+        int[] parent = new int[nCells];
+        java.util.Arrays.fill(parent, -1);
+        if (hasDirs) {
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    if (world.terrainCell(c, r) != World.RIVER) continue;
+                    int dir = world.riverFlowDirAt(c, r);
+                    if (dir < 0) { hasDirs = false; break; }
+                    int nc = c + RIVER_DIR_DC[dir], nr = r + RIVER_DIR_DR[dir];
+                    if (nc >= 0 && nr >= 0 && nc < cols && nr < rows) parent[r * cols + c] = nr * cols + nc;
+                }
+                if (!hasDirs) break;
+            }
+        }
+        if (hasDirs) {
+            // 从每条河的源头沿排水树走到入海口，得到完整折线；再用 Chaikin 切角平滑成自然弯曲的河道
+            int[] childCount = new int[nCells];
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    int id = r * cols + c;
+                    if (world.terrainCell(c, r) != World.RIVER) continue;
+                    int p = parent[id];
+                    if (p >= 0 && world.terrain[p % cols + (p / cols) * cols] == World.RIVER) childCount[p]++;
+                }
+            }
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    int startId = r * cols + c;
+                    if (world.terrainCell(c, r) != World.RIVER) continue;
+                    if (childCount[startId] != 0) continue;
+                    java.util.ArrayList<float[]> pts = new java.util.ArrayList<float[]>();
+                    pts.add(new float[]{c + 0.5f, r + 0.5f});
+                    int cur = startId;
+                    int guard = 0;
+                    while (guard++ < 600) {
+                        int p = parent[cur];
+                        if (p < 0) break;
+                        int pc = p % cols, pr = p / cols;
+                        if (world.terrainCell(pc, pr) == World.RIVER) {
+                            pts.add(new float[]{pc + 0.5f, pr + 0.5f});
+                            cur = p;
+                            continue;
+                        }
+                        // 入海口/入湖口：延伸到相邻海/湖格中心，和海水连成一体
+                        if (isSeaCell(world.terrainCell(pc, pr))) {
+                            pts.add(new float[]{pc + 0.5f, pr + 0.5f});
+                        }
+                        break;
+                    }
+                    if (pts.size() < 2) continue;
+                    // Chaikin 两次切角，消除格状折线，形成圆滑连续的河道曲线
+                    for (int it = 0; it < 2; it++) {
+                        java.util.ArrayList<float[]> next = new java.util.ArrayList<float[]>();
+                        next.add(pts.get(0));
+                        for (int i = 0; i < pts.size() - 1; i++) {
+                            float[] a = pts.get(i), b = pts.get(i + 1);
+                            next.add(new float[]{a[0] * 0.75f + b[0] * 0.25f, a[1] * 0.75f + b[1] * 0.25f});
+                            next.add(new float[]{a[0] * 0.25f + b[0] * 0.75f, a[1] * 0.25f + b[1] * 0.75f});
+                        }
+                        next.add(pts.get(pts.size() - 1));
+                        pts = next;
+                    }
+                    for (int i = 0; i < pts.size() - 1; i++) {
+                        float[] a = pts.get(i), b = pts.get(i + 1);
+                        drawRiverSegment(dist, rw, rh, a[0], a[1], b[0], b[1]);
+                    }
+                }
+            }
+        }
+        // 旧存档没有流向数据时退化为连接相邻河道格（仍保持连续）
+        if (!hasDirs) {
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    if (world.terrainCell(c, r) != World.RIVER) continue;
+                    float cx = c + 0.5f, cy = r + 0.5f;
+                    for (int k = 0; k < 8; k++) {
+                        int nc = c + dc[k], nr = r + dr[k];
+                        if (!isRiverCell(nc, nr)) continue;
+                        if (nr * cols + nc < r * cols + c) continue;
+                        drawRiverSegment(dist, rw, rh, cx, cy, nc + 0.5f, nr + 0.5f);
+                    }
+                    int dir = world.riverFlowDirAt(c, r);
+                    if (dir >= 0) {
+                        int nc = c + RIVER_DIR_DC[dir], nr = r + RIVER_DIR_DR[dir];
+                        if (nc >= 0 && nr >= 0 && nc < cols && nr < rows
+                                && isSeaCell(world.terrainCell(nc, nr))) {
+                            drawRiverSegment(dist, rw, rh, cx, cy, nc + 0.5f, nr + 0.5f);
+                        }
+                    }
+                }
+            }
+        }
+        // chamfer 3-4 距离变换（两遍扫描）
+        final float D1 = 1f, D2 = 1.41421356f;
+        for (int y = 0; y < rh; y++) {
+            for (int x = 0; x < rw; x++) {
+                int i = y * rw + x;
+                float v = dist[i];
+                if (x > 0 && dist[i - 1] + D1 < v) v = dist[i - 1] + D1;
+                if (y > 0 && dist[i - rw] + D1 < v) v = dist[i - rw] + D1;
+                if (x > 0 && y > 0 && dist[i - rw - 1] + D2 < v) v = dist[i - rw - 1] + D2;
+                if (x + 1 < rw && y > 0 && dist[i - rw + 1] + D2 < v) v = dist[i - rw + 1] + D2;
+                dist[i] = v;
+            }
+        }
+        for (int y = rh - 1; y >= 0; y--) {
+            for (int x = rw - 1; x >= 0; x--) {
+                int i = y * rw + x;
+                float v = dist[i];
+                if (x + 1 < rw && dist[i + 1] + D1 < v) v = dist[i + 1] + D1;
+                if (y + 1 < rh && dist[i + rw] + D1 < v) v = dist[i + rw] + D1;
+                if (x + 1 < rw && y + 1 < rh && dist[i + rw + 1] + D2 < v) v = dist[i + rw + 1] + D2;
+                if (x > 0 && y + 1 < rh && dist[i + rw - 1] + D2 < v) v = dist[i + rw - 1] + D2;
+                dist[i] = v;
+            }
+        }
+        riverField = new byte[n];
+        for (int i = 0; i < n; i++) {
+            float tiles = dist[i] / RIVER_F;
+            riverField[i] = (byte) clampInt((int) (tiles / 1.2f * 255f), 0, 255);
+        }
+    }
+
+    private void buildRiverWidthField(int cols, int rows) {
+        int n = cols * rows;
+        float[] w = new float[n];
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                if (world.terrainCell(c, r) == World.RIVER) {
+                    w[r * cols + c] = world.hasRiverWidth() ? world.riverHalfWidthAt(c, r) : 0.30f;
+                }
+            }
+        }
+        // 半径 2 格的最大值扩张：河道两边的岸和溢出水域也能取到最近的河宽
+        float[] tmp = new float[n];
+        for (int pass = 0; pass < 2; pass++) {
+            System.arraycopy(w, 0, tmp, 0, n);
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    float mx = w[r * cols + c];
+                    for (int dr = -1; dr <= 1; dr++) {
+                        for (int dc = -1; dc <= 1; dc++) {
+                            int nr = r + dr, nc = c + dc;
+                            if (nr < 0 || nc < 0 || nr >= rows || nc >= cols) continue;
+                            float v = w[nr * cols + nc];
+                            if (v > mx) mx = v;
+                        }
+                    }
+                    tmp[r * cols + c] = mx;
+                }
+            }
+            float[] sw = w; w = tmp; tmp = sw;
+        }
+        riverWidthField = new byte[n];
+        for (int i = 0; i < n; i++) {
+            riverWidthField[i] = (byte) clampInt(Math.round(w[i] * 100f), 0, 255);
+        }
+    }
+
+    private float sampleRiverHalfWidth(float u, float v) {
+        if (riverWidthField == null) return 0.30f;
+        int cols = world.cols, rows = world.rows;
+        float sx = u - 0.5f, sy = v - 0.5f;
+        int x0 = (int) Math.floor(sx), y0 = (int) Math.floor(sy);
+        float tx = sx - x0, ty = sy - y0;
+        if (x0 < 0) { x0 = 0; tx = 0f; }
+        if (y0 < 0) { y0 = 0; ty = 0f; }
+        if (x0 >= cols - 1) { x0 = cols - 2; tx = 1f; }
+        if (y0 >= rows - 1) { y0 = rows - 2; ty = 1f; }
+        int idx = y0 * cols + x0;
+        float v00 = riverWidthField[idx] & 255, v10 = riverWidthField[idx + 1] & 255;
+        float v01 = riverWidthField[idx + cols] & 255, v11 = riverWidthField[idx + cols + 1] & 255;
+        float top = v00 + (v10 - v00) * tx;
+        float bot = v01 + (v11 - v01) * tx;
+        return (top + (bot - top) * ty) / 100f;
+    }
+
+    private void buildOverview(int[] depth) {
         minimapBmp = Bitmap.createBitmap(world.cols, world.rows, Bitmap.Config.ARGB_8888);
-        // 远景 LOD：干净的概括色块（不再把高密度瓦片硬缩小成噪点）
         overviewBmp = Bitmap.createBitmap(world.cols * OVERVIEW_PX, world.rows * OVERVIEW_PX, Bitmap.Config.RGB_565);
         Canvas oc = new Canvas(overviewBmp);
         fillPaint.setShader(null);
@@ -566,22 +1012,82 @@ public class GameView extends View {
                 byte t = world.terrainCell(c, r);
                 int base = World.terrainColor(t);
                 minimapBmp.setPixel(c, r, base);
+                if (isSeaCell(t)) {
+                    float n = hash01(c * 7 + 3, r * 13 + 5);
+                    base = seaColor(depth[r * world.cols + c], n);
+                }
                 float f = 0.94f + hash01(c * 7 + 3, r * 13 + 5) * 0.12f;
                 if (t == World.ROCK) {
-                    // 山体在概览里用明暗概括山脊
                     boolean up = r > 0 && world.terrainCell(c, r - 1) == World.ROCK;
                     boolean down = r + 1 < world.rows && world.terrainCell(c, r + 1) == World.ROCK;
                     if (!up) f += 0.14f;
                     if (down) f -= 0.06f;
                 }
-                int rr = Math.min(255, (int) (((base >> 16) & 255) * f));
-                int gg = Math.min(255, (int) (((base >> 8) & 255) * f));
-                int bb = Math.min(255, (int) ((base & 255) * f));
+                int rr = clampInt((int) (((base >> 16) & 255) * f), 0, 255);
+                int gg = clampInt((int) (((base >> 8) & 255) * f), 0, 255);
+                int bb = clampInt((int) ((base & 255) * f), 0, 255);
                 fillPaint.setColor(0xFF000000 | (rr << 16) | (gg << 8) | bb);
                 oc.drawRect(c * OVERVIEW_PX, r * OVERVIEW_PX,
                         (c + 1) * OVERVIEW_PX, (r + 1) * OVERVIEW_PX, fillPaint);
             }
         }
+    }
+
+    private void buildLowSprites() {
+        lowSprites.clear();
+        for (String n : new ArrayList<String>(sprites.keySet())) {
+            if (!(n.startsWith("tile_") || n.startsWith("mnt_"))) continue;
+            Bitmap b = sprites.get(n);
+            if (b == null) continue;
+            try {
+                lowSprites.put("L_" + n, Bitmap.createScaledBitmap(b, LOW_TILE_PX, LOW_TILE_PX, true));
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void buildSeaShaders() {
+        seaShaderA = new BitmapShader[8];
+        seaShaderB = new BitmapShader[8];
+        for (int f = 0; f < 8; f++) {
+            Bitmap b = sprites.get("sea_wave_" + f);
+            if (b == null) continue;
+            seaShaderA[f] = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+            seaShaderB[f] = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        }
+    }
+
+    private float sampleLandField(float fx, float fy) {
+        if (landField == null) return 0f;
+        int x0 = (int) Math.floor(fx), y0 = (int) Math.floor(fy);
+        float tx = fx - x0, ty = fy - y0;
+        if (x0 < 0) { x0 = 0; tx = 0f; }
+        if (y0 < 0) { y0 = 0; ty = 0f; }
+        if (x0 >= fieldW - 1) { x0 = fieldW - 2; tx = 1f; }
+        if (y0 >= fieldH - 1) { y0 = fieldH - 2; ty = 1f; }
+        int idx = y0 * fieldW + x0;
+        int v00 = landField[idx] & 255, v10 = landField[idx + 1] & 255;
+        int v01 = landField[idx + fieldW] & 255, v11 = landField[idx + fieldW + 1] & 255;
+        float top = v00 + (v10 - v00) * tx;
+        float bot = v01 + (v11 - v01) * tx;
+        return (top + (bot - top) * ty) / 255f;
+    }
+
+    private int sampleFieldColor(float fx, float fy) {
+        int x0 = (int) Math.floor(fx), y0 = (int) Math.floor(fy);
+        float tx = fx - x0, ty = fy - y0;
+        if (x0 < 0) { x0 = 0; tx = 0f; }
+        if (y0 < 0) { y0 = 0; ty = 0f; }
+        if (x0 >= fieldW - 1) { x0 = fieldW - 2; tx = 1f; }
+        if (y0 >= fieldH - 1) { y0 = fieldH - 2; ty = 1f; }
+        int i0 = y0 * fieldW + x0, i1 = i0 + 1, i2 = i0 + fieldW, i3 = i2 + 1;
+        int c00 = fieldColor[i0], c10 = fieldColor[i1], c01 = fieldColor[i2], c11 = fieldColor[i3];
+        int r = (int) (((c00 >> 16) & 255) * (1 - tx) * (1 - ty) + ((c10 >> 16) & 255) * tx * (1 - ty)
+                + ((c01 >> 16) & 255) * (1 - tx) * ty + ((c11 >> 16) & 255) * tx * ty);
+        int g = (int) (((c00 >> 8) & 255) * (1 - tx) * (1 - ty) + ((c10 >> 8) & 255) * tx * (1 - ty)
+                + ((c01 >> 8) & 255) * (1 - tx) * ty + ((c11 >> 8) & 255) * tx * ty);
+        int b = (int) ((c00 & 255) * (1 - tx) * (1 - ty) + (c10 & 255) * tx * (1 - ty)
+                + (c01 & 255) * (1 - tx) * ty + (c11 & 255) * tx * ty);
+        return (clampInt(r, 0, 255) << 16) | (clampInt(g, 0, 255) << 8) | clampInt(b, 0, 255);
     }
 
     private static long chunkKey(int cx, int cy) { return (((long) cx) << 32) ^ (cy & 0xFFFFFFFFL); }
@@ -591,49 +1097,324 @@ public class GameView extends View {
         return world.terrainCell(c, r) == World.ROCK;
     }
 
-    /** 48px 山体自动拼块：根据上下左右岩石邻居选择预渲染瓦片，视觉严格贴合不可通行格 */
-    private Bitmap rockAutotileBitmap(int c, int r, int variant) {
+    private boolean isRiverCell(int c, int r) {
+        if (c < 0 || r < 0 || c >= world.cols || r >= world.rows) return false;
+        return world.terrainCell(c, r) == World.RIVER;
+    }
+
+    private int riverMask(int c, int r) {
+        int m = 0;
+        if (isRiverCell(c, r - 1)) m |= 1;
+        if (isRiverCell(c + 1, r - 1)) m |= 2;
+        if (isRiverCell(c + 1, r)) m |= 4;
+        if (isRiverCell(c + 1, r + 1)) m |= 8;
+        if (isRiverCell(c, r + 1)) m |= 16;
+        if (isRiverCell(c - 1, r + 1)) m |= 32;
+        if (isRiverCell(c - 1, r)) m |= 64;
+        if (isRiverCell(c - 1, r - 1)) m |= 128;
+        return m;
+    }
+
+    private String tileName(byte t, int variant) {
+        String base; int mod;
+        switch (t) {
+            case World.DEEP: base = "deep"; mod = 2; break;
+            case World.OCEAN: base = "ocean"; mod = 2; break;
+            case World.SHALLOW: base = "shallow"; mod = 2; break;
+            case World.RIVER: base = "river"; mod = 2; break;
+            case World.BEACH: base = "beach"; mod = 2; break;
+            case World.FOREST: base = "forest"; mod = 2; break;
+            case World.ROCK: base = "rock"; mod = 4; break;
+            case World.BRIDGE: base = "bridge"; mod = 2; break;
+            default: base = "grass"; mod = 5; break;
+        }
+        int idx = Math.abs(variant) % mod;
+        String nm = "tile_" + base + "_hi_" + idx;
+        if (sprites.get(nm) != null) return nm;
+        nm = "tile_" + base + "_" + (idx % (base.equals("grass") ? 5 : (base.equals("rock") ? 4 : 2)));
+        if (sprites.get(nm) != null) return nm;
+        return "tile_grass_0";
+    }
+
+    private String rockGroundName(int c, int r) {
+        int[] cnt = new int[3];
+        for (int dr = -1; dr <= 1; dr++) {
+            for (int dc = -1; dc <= 1; dc++) {
+                if (dc == 0 && dr == 0) continue;
+                byte t = world.terrainCell(c + dc, r + dr);
+                if (t == World.GRASS) cnt[0]++;
+                else if (t == World.FOREST) cnt[1]++;
+                else if (t == World.BEACH) cnt[2]++;
+            }
+        }
+        int best = 0;
+        for (int k = 1; k < 3; k++) if (cnt[k] > cnt[best]) best = k;
+        int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
+        if (best == 1) return tileName(World.FOREST, v);
+        if (best == 2) return tileName(World.BEACH, v);
+        return tileName(World.GRASS, v);
+    }
+
+    private String riverGroundName(int c, int r) {
+        int[] cnt = new int[3];
+        for (int dr = -1; dr <= 1; dr++) {
+            for (int dc = -1; dc <= 1; dc++) {
+                if (dc == 0 && dr == 0) continue;
+                byte t = world.terrainCell(c + dc, r + dr);
+                if (t == World.GRASS) cnt[0]++;
+                else if (t == World.FOREST) cnt[1]++;
+                else if (t == World.BEACH) cnt[2]++;
+            }
+        }
+        int best = 0;
+        for (int k = 1; k < 3; k++) if (cnt[k] > cnt[best]) best = k;
+        int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
+        if (best == 1) return tileName(World.FOREST, v);
+        if (best == 2) return tileName(World.BEACH, v);
+        return tileName(World.GRASS, v);
+    }
+
+    private String rockAutotileName(int c, int r, int variant) {
         int mask = 0;
         if (isRockCell(c, r - 1)) mask |= 1;
         if (isRockCell(c + 1, r)) mask |= 2;
         if (isRockCell(c, r + 1)) mask |= 4;
         if (isRockCell(c - 1, r)) mask |= 8;
-        Bitmap b = sprites.get("mnt_" + mask + "_" + (Math.abs(variant) & 3));
-        if (b == null) b = sprites.get("mnt_" + mask + "_0");
-        if (b == null) b = tileBitmap(World.ROCK, variant);
-        return b;
+        String nm = "mnt_" + mask + "_" + (Math.abs(variant) & 3);
+        if (sprites.get(nm) == null) nm = "mnt_" + mask + "_0";
+        if (sprites.get(nm) == null) nm = tileName(World.FOREST, variant);
+        return nm;
     }
 
-    /** 按 8×8 格一块懒生成底图；山体直接用自动拼块，不再覆盖到可走地面 */
-    private Bitmap chunkBitmap(int cx, int cy) {
+    private String roadName(byte t, int c, int r) {
+        String nm = t == World.BRIDGE ? "tile_bridge_hi_" : "tile_dirt_hi_";
+        nm += ((c + r) & 1);
+        if (sprites.get(nm) == null) {
+            nm = t == World.BRIDGE ? "tile_bridge_" + ((c + r) & 1) : "tile_dirt_" + ((c + r) & 1);
+        }
+        return nm;
+    }
+
+    private void drawTile(Canvas canvas, String name, float x, float y, int tp, boolean low) {
+        Bitmap b = null;
+        if (low) b = lowSprites.get("L_" + name);
+        if (b == null) b = sprites.get(name);
+        if (b == null) return;
+        dstRect.set(x, y, x + tp, y + tp);
+        Paint p = (low && lowSprites.get("L_" + name) != null) ? pix : ((tp == BG_TILE_PX) ? pix : filteredPix);
+        canvas.drawBitmap(b, null, dstRect, p);
+    }
+
+    /** 按 LOD 生成一块底图（8x8@48px 或 32x32@12px）；海域整块跳过，陆地块带透明海岸。 */
+    private Bitmap buildChunkBitmap(int cx, int cy, int tiles, int tp, boolean low, LinkedHashMap<Long, Bitmap> cache) {
         long key = chunkKey(cx, cy);
-        Bitmap bmp = chunkCache.get(key);
-        if (bmp != null) return bmp;
-        int px = CHUNK_TILES * BG_TILE_PX;
-        bmp = Bitmap.createBitmap(px, px, Bitmap.Config.RGB_565);
+        Bitmap cached = cache.get(key);
+        if (cached != null) return cached == emptyChunk ? null : cached;
+        int c0 = cx * tiles, r0 = cy * tiles;
+        boolean hasOcean = false, hasLand = false;
+        boolean expOcean = false, expLand = false, expRiver = false;
+        for (int dr = -1; dr <= tiles; dr++) {
+            for (int dc = -1; dc <= tiles; dc++) {
+                int c = c0 + dc, r = r0 + dr;
+                boolean insideChunk = dc >= 0 && dc < tiles && dr >= 0 && dr < tiles;
+                if (c < 0 || r < 0 || c >= world.cols || r >= world.rows) {
+                    expOcean = true;
+                    continue;
+                }
+                byte t = world.terrainCell(c, r);
+                boolean sea = isSeaCell(t);
+                if (sea) expOcean = true; else expLand = true;
+                if (t == World.RIVER) expRiver = true;
+                if (insideChunk) {
+                    if (sea) hasOcean = true; else hasLand = true;
+                }
+            }
+        }
+        if (!hasLand && !expLand) {
+            cache.put(key, emptyChunk);
+            return null;
+        }
+        boolean coastal = expOcean && expLand;
+        boolean needField = coastal || expRiver;
+        int pxSize = tiles * tp;
+        Bitmap bmp = Bitmap.createBitmap(pxSize, pxSize, coastal ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565);
         Canvas canvas = new Canvas(bmp);
-        int c0 = cx * CHUNK_TILES, r0 = cy * CHUNK_TILES;
-        for (int dr = 0; dr < CHUNK_TILES; dr++) {
-            for (int dc = 0; dc < CHUNK_TILES; dc++) {
+        // 第一遍：地面（含河道处的草地/森林/沙滩底），路面/桥稍后再盖在河道之上
+        for (int dr = 0; dr < tiles; dr++) {
+            for (int dc = 0; dc < tiles; dc++) {
                 int c = c0 + dc, r = r0 + dr;
                 if (c < 0 || r < 0 || c >= world.cols || r >= world.rows) continue;
                 byte t = world.terrainCell(c, r);
+                if (isSeaCell(t)) continue;
                 int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
-                Bitmap b;
-                if (game != null && game.onRoadCell((c + 0.5f) * World.TILE, (r + 0.5f) * World.TILE)) {
-                    b = roadBitmap(t, v, c, r);
+                String name;
+                if (t == World.RIVER) {
+                    name = riverGroundName(c, r);
                 } else if (t == World.ROCK) {
-                    b = rockAutotileBitmap(c, r, (int) (hash01(c * 13 + 7, r * 17 + 3) * 100f));
+                    if (world.hasMountainRanges()) name = rockGroundName(c, r);
+                    else name = rockAutotileName(c, r, (int) (hash01(c * 13 + 7, r * 17 + 3) * 100f));
                 } else {
-                    b = baseTerrainBitmap(t, v, c, r);
+                    name = tileName(t, v);
                 }
-                if (b == null) continue;
-                dstRect.set(dc * BG_TILE_PX, dr * BG_TILE_PX, (dc + 1) * BG_TILE_PX, (dr + 1) * BG_TILE_PX);
-                canvas.drawBitmap(b, null, dstRect, pix);
+                drawTile(canvas, name, dc * tp, dr * tp, tp, low);
             }
         }
-        chunkCache.put(key, bmp);
+        // 第二遍：平滑海岸线 + 平滑河道（真实弯曲河道、沙滩/泥岸与浅色岸边）
+        if (needField && landField != null) smoothTerrain(bmp, pxSize, c0, r0, tiles, tp);
+        // 第三遍：土路/桥盖在最上面
+        if (game != null) {
+            for (int dr = 0; dr < tiles; dr++) {
+                for (int dc = 0; dc < tiles; dc++) {
+                    int c = c0 + dc, r = r0 + dr;
+                    if (c < 0 || r < 0 || c >= world.cols || r >= world.rows) continue;
+                    byte t = world.terrainCell(c, r);
+                    if (isSeaCell(t)) continue;
+                    if (!game.onRoadCell((c + 0.5f) * World.TILE, (r + 0.5f) * World.TILE)) continue;
+                    drawTile(canvas, roadName(t, c, r), dc * tp, dr * tp, tp, low);
+                }
+            }
+        }
+        cache.put(key, bmp);
         return bmp;
+    }
+
+    /** 返回离最近河道中心线的距离（单位：格） */
+    private float sampleRiverDist(float fx, float fy) {
+        if (riverField == null) return 9f;
+        int x0 = (int) Math.floor(fx), y0 = (int) Math.floor(fy);
+        float tx = fx - x0, ty = fy - y0;
+        if (x0 < 0) { x0 = 0; tx = 0f; }
+        if (y0 < 0) { y0 = 0; ty = 0f; }
+        if (x0 >= riverFieldW - 1) { x0 = riverFieldW - 2; tx = 1f; }
+        if (y0 >= riverFieldH - 1) { y0 = riverFieldH - 2; ty = 1f; }
+        int idx = y0 * riverFieldW + x0;
+        int v00 = riverField[idx] & 255, v10 = riverField[idx + 1] & 255;
+        int v01 = riverField[idx + riverFieldW] & 255, v11 = riverField[idx + riverFieldW + 1] & 255;
+        float top = v00 + (v10 - v00) * tx;
+        float bot = v01 + (v11 - v01) * tx;
+        float d = (top + (bot - top) * ty) / 255f * 1.2f;
+        return d;
+    }
+
+    private int riverWaterColor(float u, float v) {
+        if (riverWaterPx == null || riverWaterW <= 0) return 0x3E8E9A;
+        int tx = (int) (u * World.TILE * 2f) % riverWaterW;
+        int ty = (int) (v * World.TILE * 2f) % riverWaterH;
+        if (tx < 0) tx += riverWaterW;
+        if (ty < 0) ty += riverWaterH;
+        return riverWaterPx[ty * riverWaterW + tx] & 0xFFFFFF;
+    }
+
+    private static int blendOverPx(int base, int rgb, int alpha) {
+        if (alpha <= 0) return base;
+        if (alpha >= 255) return 0xFF000000 | (rgb & 0xFFFFFF);
+        int ba = (base >>> 24) & 255;
+        if (ba == 0) return (alpha << 24) | (rgb & 0xFFFFFF);
+        float a = alpha / 255f;
+        float outA = a + (ba / 255f) * (1f - a);
+        float br = (base >> 16) & 255, bg = (base >> 8) & 255, bb = base & 255;
+        float tr = (rgb >> 16) & 255, tg = (rgb >> 8) & 255, tb = rgb & 255;
+        float r = (tr * a + br * (ba / 255f) * (1f - a)) / Math.max(outA, 1e-5f);
+        float g = (tg * a + bg * (ba / 255f) * (1f - a)) / Math.max(outA, 1e-5f);
+        float b = (tb * a + bb * (ba / 255f) * (1f - a)) / Math.max(outA, 1e-5f);
+        return (clampInt((int) (outA * 255f), 0, 255) << 24)
+                | (clampInt((int) r, 0, 255) << 16) | (clampInt((int) g, 0, 255) << 8) | clampInt((int) b, 0, 255);
+    }
+
+    /** 用平滑陆地场/河道场把海岸线和河道变成自然曲线：沙滩过渡、岸边浪花、弯曲河道与河岸。 */
+    private void smoothTerrain(Bitmap bmp, int pxSize, int c0, int r0, int tiles, int tp) {
+        int[] px = new int[pxSize * pxSize];
+        bmp.getPixels(px, 0, pxSize, 0, 0, pxSize, pxSize);
+        final float BANK_MARGIN = 0.20f; // 泥岸宽度（格）
+        for (int dr = 0; dr < tiles; dr++) {
+            for (int dc = 0; dc < tiles; dc++) {
+                int c = c0 + dc, r = r0 + dr;
+                if (c < 0 || r < 0 || c >= world.cols || r >= world.rows) continue;
+                boolean sea = isSeaCell(world.terrainCell(c, r));
+                boolean nearCoast = false, nearRiver = false;
+                for (int rr = -2; rr <= 2 && (!nearCoast || !nearRiver); rr++) {
+                    for (int cc = -2; cc <= 2; cc++) {
+                        int nc = c + cc, nr = r + rr;
+                        if (nc < 0 || nr < 0 || nc >= world.cols || nr >= world.rows) continue;
+                        byte nt = world.terrainCell(nc, nr);
+                        if (isSeaCell(nt) != sea) nearCoast = true;
+                        if (nt == World.RIVER) nearRiver = true;
+                    }
+                }
+                if (!nearCoast && !nearRiver) continue;
+                int baseX = dc * tp, baseY = dr * tp;
+                for (int yy = 0; yy < tp; yy++) {
+                    float v = r + (yy + 0.5f) / tp;
+                    float fy = v * FIELD_STEP;
+                    int rowBase = (baseY + yy) * pxSize + baseX;
+                    for (int xx = 0; xx < tp; xx++) {
+                        float u = c + (xx + 0.5f) / tp;
+                        float fx = u * FIELD_STEP;
+                        int idx = rowBase + xx;
+                        if (nearCoast) {
+                            float f = sampleLandField(fx, fy);
+                            if (f >= 0.5f) {
+                                int base = px[idx];
+                                if ((base >>> 24) == 0) {
+                                    px[idx] = 0xFF000000 | sampleFieldColor(fx, fy);
+                                } else if (f < 0.9f) {
+                                    float em = 1f - smooth01((f - 0.70f) / 0.20f);
+                                    if (em > 0f) {
+                                        int ec = sampleFieldColor(fx, fy);
+                                        int br = (base >> 16) & 255, bg = (base >> 8) & 255, bb = base & 255;
+                                        int er = (ec >> 16) & 255, eg = (ec >> 8) & 255, eb = ec & 255;
+                                        int rr = clampInt((int) (br + (er - br) * em), 0, 255);
+                                        int gg = clampInt((int) (bg + (eg - bg) * em), 0, 255);
+                                        int bb2 = clampInt((int) (bb + (eb - bb) * em), 0, 255);
+                                        px[idx] = 0xFF000000 | (rr << 16) | (gg << 8) | bb2;
+                                    }
+                                }
+                            } else if (f >= 0.36f) {
+                                float t = (f - 0.36f) / 0.14f;
+                                float noise = hash01(c * 31 + dc * 17 + xx * 7, r * 37 + dr * 11 + yy * 13);
+                                float alpha = t * (0.55f + 0.40f * noise);
+                                int a = (int) (clamp(alpha, 0f, 0.9f) * 255f);
+                                px[idx] = (a << 24) | 0xE9F6F5;
+                            } else {
+                                px[idx] = 0;
+                            }
+                        }
+                        if (nearRiver) {
+                            float rd = sampleRiverDist(u * RIVER_F, v * RIVER_F);
+                            float halfW = sampleRiverHalfWidth(u, v);
+                            // 只在不透明的陆地像素上画河道/河岸；海边透明/浪花像素不再拖着一条河岸进海
+                            if (halfW > 0.02f && ((px[idx] >>> 24) & 255) > 250) {
+                                float bankW = halfW + BANK_MARGIN;
+                                if (rd < halfW) {
+                                    int tex = riverWaterColor(u, v);
+                                    float edge = smooth01((halfW - rd) / 0.10f);
+                                    int wr = clampInt((int) (((tex >> 16) & 255) * (0.70f + 0.30f * edge)), 0, 255);
+                                    int wg = clampInt((int) (((tex >> 8) & 255) * (0.74f + 0.26f * edge)), 0, 255);
+                                    int wb = clampInt((int) ((tex & 255) * (0.78f + 0.22f * edge)), 0, 255);
+                                    int wa = clampInt((int) (smooth01((halfW - rd) / 0.03f) * 255f), 0, 255);
+                                    px[idx] = blendOverPx(px[idx], 0xFF000000 | (wr << 16) | (wg << 8) | wb, wa);
+                                } else if (rd < bankW) {
+                                    float bt = smooth01((bankW - rd) / (bankW - halfW));
+                                    int ba = clampInt((int) (bt * 0.88f * 255f), 0, 255);
+                                    float n = hash01(c * 13 + dc * 5 + xx * 3, r * 29 + dr * 7 + yy * 11);
+                                    int bc = ((int) (96 + n * 26) << 16) | ((int) (82 + n * 22) << 8) | (int) (56 + n * 16);
+                                    px[idx] = blendOverPx(px[idx], 0xFF000000 | bc, ba);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        bmp.setPixels(px, 0, pxSize, 0, 0, pxSize, pxSize);
+    }
+
+    private Bitmap chunkBitmap(int cx, int cy) {
+        return buildChunkBitmap(cx, cy, CHUNK_TILES, BG_TILE_PX, false, chunkCache);
+    }
+
+    private Bitmap lowChunkBitmap(int cx, int cy) {
+        return buildChunkBitmap(cx, cy, LOW_CHUNK_TILES, LOW_TILE_PX, true, lowChunkCache);
     }
 
     private void paintRoadTile(int c, int r) {
@@ -641,18 +1422,29 @@ public class GameView extends View {
         byte ter = world.terrainCell(c, r);
         boolean hasRoad = game != null && game.onRoadCell((c + 0.5f) * World.TILE, (r + 0.5f) * World.TILE);
         int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
-        Bitmap b = hasRoad ? roadBitmap(ter, v, c, r)
-                : (ter == World.ROCK ? rockAutotileBitmap(c, r, (int) (hash01(c * 13 + 7, r * 17 + 3) * 100f))
-                : baseTerrainBitmap(ter, v, c, r));
-        if (b == null) return;
+        String name;
+        if (hasRoad) name = roadName(ter, c, r);
+        else if (ter == World.ROCK) {
+            if (world.hasMountainRanges()) name = rockGroundName(c, r);
+            else name = rockAutotileName(c, r, (int) (hash01(c * 13 + 7, r * 17 + 3) * 100f));
+        } else if (ter == World.RIVER) name = riverGroundName(c, r);
+        else name = tileName(ter, v);
+        if (sprites.get(name) == null) return;
         int cc = c / CHUNK_TILES, cr = r / CHUNK_TILES;
-        Bitmap chunk = chunkBitmap(cc, cr);
-        if (chunk == null) return;
-        Canvas canvas = new Canvas(chunk);
-        int lc = c - cc * CHUNK_TILES;
-        int lr = r - cr * CHUNK_TILES;
-        dstRect.set(lc * BG_TILE_PX, lr * BG_TILE_PX, (lc + 1) * BG_TILE_PX, (lr + 1) * BG_TILE_PX);
-        canvas.drawBitmap(b, null, dstRect, pix);
+        Bitmap chunk = chunkCache.get(chunkKey(cc, cr));
+        if (chunk != null && chunk != emptyChunk) {
+            Canvas canvas = new Canvas(chunk);
+            int lc = c - cc * CHUNK_TILES;
+            int lr = r - cr * CHUNK_TILES;
+            float lx = lc * BG_TILE_PX, ly = lr * BG_TILE_PX;
+            if (isSeaCell(ter)) {
+                // 路面不能出现在海里；正常不会走到这里
+            } else {
+                drawTile(canvas, name, lx, ly, BG_TILE_PX, false);
+            }
+        }
+        // 低精度分块缓存过期，下次进入该区域重建
+        lowChunkCache.remove(chunkKey(c / LOW_CHUNK_TILES, r / LOW_CHUNK_TILES));
     }
 
     private void drainRoadEvents() {
@@ -824,42 +1616,48 @@ public class GameView extends View {
     private void drawMap(Canvas c) {
         c.save();
         c.clipRect(0, 0, viewW, viewH);
-        c.save();
-        float bgPxPerWorld = (float) BG_TILE_PX / World.TILE;
-        float bgScale = ppu / bgPxPerWorld;
-        c.translate(viewW * 0.5f - camX * ppu, viewH * 0.5f - camY * ppu);
-        c.scale(bgScale, bgScale);
-        float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
-        int visibleChunksX = (int) Math.ceil((halfW * 2f) / (CHUNK_TILES * World.TILE)) + 1;
-        int visibleChunksY = (int) Math.ceil((halfH * 2f) / (CHUNK_TILES * World.TILE)) + 1;
-        boolean farLod = ppu * World.TILE < 9f;
-        if ((farLod || (long) visibleChunksX * visibleChunksY > 120) && overviewBmp != null) {
-            // 远景 LOD：干净的概括色块概览（避免高密度瓦片/小物件造成满屏噪点）
-            dstRect.set(0f, 0f, worldW * bgPxPerWorld, worldH * bgPxPerWorld);
-            c.drawBitmap(overviewBmp, null, dstRect, pix);
+        float tilePx = ppu * World.TILE;
+        boolean overview = tilePx < FAR_TILE_PX;
+        boolean lowLod = !overview && tilePx < DETAIL_MIN_TILE_PX;
+        if (lowLod != usingLowLod) {
+            if (lowLod) chunkCache.clear(); else lowChunkCache.clear();
+            usingLowLod = lowLod;
+        }
+        if (overview) {
+            drawOverview(c);
         } else {
-            float chunkWorld = CHUNK_TILES * World.TILE;
+            drawSeaBase(c);
+            drawAnimatedWater(c);
+            int tiles = lowLod ? LOW_CHUNK_TILES : CHUNK_TILES;
+            int tp = lowLod ? LOW_TILE_PX : BG_TILE_PX;
+            float bgPxPerWorld = (float) tp / World.TILE;
+            float bgScale = ppu / bgPxPerWorld;
+            c.save();
+            c.translate(viewW * 0.5f - camX * ppu, viewH * 0.5f - camY * ppu);
+            c.scale(bgScale, bgScale);
+            float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
+            float chunkWorld = tiles * World.TILE;
             int cc0 = Math.max(0, (int) Math.floor((camX - halfW) / chunkWorld));
-            int cc1 = Math.min((world.cols - 1) / CHUNK_TILES, (int) Math.floor((camX + halfW) / chunkWorld));
+            int cc1 = Math.min((world.cols - 1) / tiles, (int) Math.floor((camX + halfW) / chunkWorld));
             int cr0 = Math.max(0, (int) Math.floor((camY - halfH) / chunkWorld));
-            int cr1 = Math.min((world.rows - 1) / CHUNK_TILES, (int) Math.floor((camY + halfH) / chunkWorld));
+            int cr1 = Math.min((world.rows - 1) / tiles, (int) Math.floor((camY + halfH) / chunkWorld));
+            Paint cp = (lowLod || tilePx < 40f) ? chunkFilterPaint : pix;
             for (int cy = cr0; cy <= cr1; cy++) {
                 for (int cx = cc0; cx <= cc1; cx++) {
-                    Bitmap bmp = chunkBitmap(cx, cy);
-                    c.drawBitmap(bmp, cx * CHUNK_TILES * BG_TILE_PX, cy * CHUNK_TILES * BG_TILE_PX, pix);
+                    Bitmap bmp = lowLod ? lowChunkBitmap(cx, cy) : chunkBitmap(cx, cy);
+                    if (bmp == null || bmp == emptyChunk) continue;
+                    c.drawBitmap(bmp, cx * tiles * tp, cy * tiles * tp, cp);
                 }
             }
+            c.restore();
+            drawRiverFlow(c, tilePx);
         }
-        c.restore();
-        if (!farLod) {
-            drawAnimatedWater(c);
-            drawWaterShimmer(c);
-            drawDecals(c);
-        }
+        drawMountainRanges(c);
+        if (!overview) drawDecals(c);
         drawHexZone(c);
         drawEntities(c);
         drawShips(c);
-        if (!farLod) {
+        if (!overview) {
             drawProjectiles(c);
             drawParticles(c);
             drawFloatTexts(c);
@@ -867,61 +1665,151 @@ public class GameView extends View {
         c.restore();
     }
 
-    private boolean isFarView() { return ppu * World.TILE < 9f; }
+    private boolean isFarView() { return ppu * World.TILE < FAR_TILE_PX; }
 
-    private String waterTypeName(byte t) {
-        if (t == World.DEEP) return "deep";
-        if (t == World.OCEAN) return "ocean";
-        if (t == World.SHALLOW) return "shallow";
-        if (t == World.RIVER) return "river";
-        return null;
+    private void drawOverview(Canvas c) {
+        if (overviewBmp == null) return;
+        float bgPxPerWorld = (float) OVERVIEW_PX / World.TILE;
+        float bgScale = ppu / bgPxPerWorld;
+        c.save();
+        c.translate(viewW * 0.5f - camX * ppu, viewH * 0.5f - camY * ppu);
+        c.scale(bgScale, bgScale);
+        dstRect.set(0f, 0f, worldW * bgPxPerWorld, worldH * bgPxPerWorld);
+        c.drawBitmap(overviewBmp, null, dstRect, filteredPix);
+        c.restore();
     }
 
-    /** 动态海面：8 帧无缝大范围水波贴图；8×8 同类型水域合并绘制，混合海岸用同一大图的象限裁剪保证接缝连续 */
+    /** 海面底层：平滑的水深渐变（近岸浅青绿→远海深蓝），整屏只画一次。 */
+    private void drawSeaBase(Canvas c) {
+        if (seaBaseBmp == null) return;
+        float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
+        float left = clamp(camX - halfW, 0f, worldW);
+        float right = clamp(camX + halfW, 0f, worldW);
+        float top = clamp(camY - halfH, 0f, worldH);
+        float bottom = clamp(camY + halfH, 0f, worldH);
+        if (right <= left || bottom <= top) return;
+        float pxPerWorld = (float) FIELD_STEP / World.TILE;
+        int bw = seaBaseBmp.getWidth(), bh = seaBaseBmp.getHeight();
+        int x0 = clampInt((int) Math.floor(left * pxPerWorld), 0, bw - 1);
+        int y0 = clampInt((int) Math.floor(top * pxPerWorld), 0, bh - 1);
+        int x1 = clampInt((int) Math.ceil(right * pxPerWorld), x0 + 1, bw);
+        int y1 = clampInt((int) Math.ceil(bottom * pxPerWorld), y0 + 1, bh);
+        srcRect.set(x0, y0, x1, y1);
+        // 目标矩形与源矩形保持同一世界范围（用源像素边界反推，避免拉伸错位）
+        float sx0w = x0 / pxPerWorld, sy0w = y0 / pxPerWorld;
+        float sx1w = x1 / pxPerWorld, sy1w = y1 / pxPerWorld;
+        dstRect.set(sx(sx0w), sy(sy0w), sx(sx1w), sy(sy1w));
+        c.drawBitmap(seaBaseBmp, srcRect, dstRect, filteredPix);
+    }
+
+    /** 动态海面：8 帧 640px 无缝波浪大图，双层（旋转缩放+不同流向）滚动作底纹，避免重复斑点感。 */
     private void drawAnimatedWater(Canvas c) {
-        if (world == null || ppu * World.TILE < 6f) return;
+        if (seaShaderA == null) return;
+        int frame = ((int) (timeSec * 7f)) & 7;
+        if (seaShaderA[frame] == null) return;
+        float sA = ppu * 0.5f;
+        float driftAx = (timeSec * 4.2f) % 320f;
+        float driftAy = (timeSec * 2.1f) % 320f;
+        shaderMatrix.reset();
+        shaderMatrix.setScale(sA, sA);
+        shaderMatrix.postTranslate(viewW * 0.5f + (driftAx - camX) * ppu,
+                viewH * 0.5f + (driftAy - camY) * ppu);
+        seaShaderA[frame].setLocalMatrix(shaderMatrix);
+        seaPaintA.setShader(seaShaderA[frame]);
+        c.drawRect(0f, 0f, viewW, viewH, seaPaintA);
+
+        int frame2 = (frame + 3) & 7;
+        if (seaShaderB[frame2] != null) {
+            float sB = ppu * 0.5f * 0.63f;
+            float driftBx = ((-timeSec * 2.6f) % 508f + 508f) % 508f;
+            float driftBy = (timeSec * 1.7f) % 508f;
+            shaderMatrix.reset();
+            shaderMatrix.setScale(sB, sB);
+            shaderMatrix.postRotate(31f);
+            shaderMatrix.postTranslate(viewW * 0.5f + (driftBx - camX) * ppu,
+                    viewH * 0.5f + (driftBy - camY) * ppu);
+            seaShaderB[frame2].setLocalMatrix(shaderMatrix);
+            seaPaintB.setShader(seaShaderB[frame2]);
+            c.drawRect(0f, 0f, viewW, viewH, seaPaintB);
+        }
+    }
+
+    /** 预渲染大山脉贴图：按世界坐标画在分块之上，512x384 高清素材整张缩放，不拆格。 */
+    private void drawMountainRanges(Canvas c) {
+        if (world == null) return;
+        int count = world.mountainRangeCount();
+        if (count <= 0) return;
+        float ww = MountainMasks.RANGE_W_TILES * World.TILE;
+        float wh = MountainMasks.RANGE_H_TILES * World.TILE;
+        for (int i = 0; i < count; i++) {
+            int[] mr = world.mountainRange(i);
+            float left = sx(mr[0] * World.TILE), top = sy(mr[1] * World.TILE);
+            float right = sx(mr[0] * World.TILE + ww), bot = sy(mr[1] * World.TILE + wh);
+            if (right < -8f || left > viewW + 8f || bot < -8f || top > viewH + 8f) continue;
+            Bitmap b = sprites.get("mountain_range_hi_" + mr[2]);
+            if (b == null) continue;
+            if (mr[3] != 0) {
+                c.save();
+                c.translate(left, top);
+                c.scale(-1f, 1f);
+                dstRect.set(0f, 0f, right - left, bot - top);
+                c.drawBitmap(b, null, dstRect, filteredPix);
+                c.restore();
+            } else {
+                dstRect.set(left, top, right, bot);
+                c.drawBitmap(b, null, dstRect, filteredPix);
+            }
+        }
+    }
+
+    private static final float[] RIVER_DIR_DEG = {0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f};
+    private static final int[] RIVER_DIR_DC = {1, 1, 0, -1, -1, -1, 0, 1};
+    private static final int[] RIVER_DIR_DR = {0, 1, 1, 1, 0, -1, -1, -1};
+
+    private int guessedRiverDir(int c, int r) {
+        int best = -1, bestD = Integer.MAX_VALUE;
+        for (int k = 0; k < 8; k++) {
+            int nc = c + RIVER_DIR_DC[k], nr = r + RIVER_DIR_DR[k];
+            if (!isRiverCell(nc, nr)) continue;
+            int d = world.coastDistanceCell(nc, nr);
+            if (d < bestD) { bestD = d; best = k; }
+        }
+        if (best >= 0) return best;
+        if (isRiverCell(c + 1, r)) return 0;
+        if (isRiverCell(c, r + 1)) return 2;
+        if (isRiverCell(c - 1, r)) return 4;
+        return 6;
+    }
+
+    /** 河流动画：从 4x2 帧的 384px 流纹大图按格裁取，并按下游方向旋转，细密流纹顺着河道流动。 */
+    private void drawRiverFlow(Canvas c, float tilePx) {
+        if (tilePx < 8f) return;
+        Bitmap sheet = sprites.get("riverflow");
+        if (sheet == null) return;
+        int frame = ((int) (timeSec * 7f)) & 7;
+        int fx0 = (frame % 4) * 384, fy0 = (frame / 4) * 384;
         float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
         int c0 = Math.max(0, (int) Math.floor((camX - halfW) / World.TILE));
         int c1 = Math.min(world.cols - 1, (int) Math.floor((camX + halfW) / World.TILE));
         int r0 = Math.max(0, (int) Math.floor((camY - halfH) / World.TILE));
         int r1 = Math.min(world.rows - 1, (int) Math.floor((camY + halfH) / World.TILE));
-        int frame = ((int) (timeSec * 6f)) & 7;
-        int bc0 = (c0 / 8) * 8, br0 = (r0 / 8) * 8;
-        for (int r = br0; r <= r1; r += 8) {
-            for (int col = bc0; col <= c1; col += 8) {
-                boolean uniform = (col + 7 < world.cols && r + 7 < world.rows);
-                String kind = uniform ? waterTypeName(world.terrainCell(col, r)) : null;
-                if (kind == null) uniform = false;
-                if (uniform) {
-                    for (int rr = r; rr < r + 8 && uniform; rr++) {
-                        for (int cc = col; cc < col + 8; cc++) {
-                            if (!kind.equals(waterTypeName(world.terrainCell(cc, rr)))) { uniform = false; break; }
-                        }
-                    }
-                }
-                if (uniform) {
-                    Bitmap b = sprites.get("water8_" + kind + "_0_" + frame);
-                    if (b != null) {
-                        dstRect.set(sx(col * World.TILE), sy(r * World.TILE),
-                                sx((col + 8) * World.TILE), sy((r + 8) * World.TILE));
-                        c.drawBitmap(b, null, dstRect, pix);
-                        continue;
-                    }
-                }
-                // 混合块：从同一张 384px 波形图裁剪对应 48px 象限/格，保证接缝连续
-                for (int dr = 0; dr < 8 && r + dr <= r1; dr++) {
-                    for (int dc = 0; dc < 8 && col + dc <= c1; dc++) {
-                        int cc = col + dc, rr = r + dr;
-                        String k = waterTypeName(world.terrainCell(cc, rr));
-                        if (k == null) continue;
-                        Bitmap b = sprites.get("water8_" + k + "_0_" + frame);
-                        if (b == null) continue;
-                        srcRect.set(dc * 48, dr * 48, dc * 48 + 48, dr * 48 + 48);
-                        dstRect.set(sx(cc * World.TILE), sy(rr * World.TILE),
-                                sx((cc + 1) * World.TILE), sy((rr + 1) * World.TILE));
-                        c.drawBitmap(b, srcRect, dstRect, pix);
-                    }
-                }
+        float halfLen = tilePx * 0.55f;
+        for (int r = r0; r <= r1; r++) {
+            for (int col = c0; col <= c1; col++) {
+                if (!isRiverCell(col, r)) continue;
+                int dir = world.riverFlowDirAt(col, r);
+                if (dir < 0) dir = guessedRiverDir(col, r);
+                float deg = RIVER_DIR_DEG[dir & 7];
+                float halfWid = Math.max(2f, world.riverHalfWidthAt(col, r) * tilePx * 0.95f);
+                int sx0 = (col & 7) * 48, sy0 = (r & 7) * 48;
+                srcRect.set(fx0 + sx0, fy0 + sy0, fx0 + sx0 + 48, fy0 + sy0 + 48);
+                float cx = sx((col + 0.5f) * World.TILE), cy = sy((r + 0.5f) * World.TILE);
+                c.save();
+                c.translate(cx, cy);
+                if (deg != 0f) c.rotate(deg);
+                dstRect.set(-halfLen, -halfWid, halfLen, halfWid);
+                c.drawBitmap(sheet, srcRect, dstRect, flowPaint);
+                c.restore();
             }
         }
     }
@@ -1052,28 +1940,6 @@ public class GameView extends View {
             fillPaint.setColor(((int) (18 + 28 * pulse) << 24) | 0xAA1010);
             c.drawRect(0f, 0f, viewW, viewH, fillPaint);
             drawFullscreenOverlay(c, "fx_horde", (int) (125 + 80 * pulse));
-        }
-    }
-
-    private void drawWaterShimmer(Canvas c) {
-        if (ppu * World.TILE < 4f) return; // 远景用概览图，波光贴图开销降到零
-        // 波光固定在世界网格上、缓慢明暗，不再每秒随机换位置（旧版像满屏乱跳的白色小横线）
-        float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
-        int c0 = (int) Math.floor((camX - halfW) / 96f), c1 = (int) Math.floor((camX + halfW) / 96f);
-        int r0 = (int) Math.floor((camY - halfH) / 96f), r1 = (int) Math.floor((camY + halfH) / 96f);
-        for (int r = r0; r <= r1; r++) {
-            for (int cc = c0; cc <= c1; cc++) {
-                if (hash01(cc * 37 + 11, r * 53 + 29) > 0.34f) continue;
-                float wx = (cc + 0.2f + hash01(cc * 7 + 1, r * 13 + 5) * 0.6f) * 96f;
-                float wy = (r + 0.25f + hash01(cc * 17 + 3, r * 19 + 7) * 0.5f) * 96f;
-                byte t = world.terrainAt(wx, wy);
-                if (!World.isOceanTerrain(t) && t != World.RIVER) continue;
-                float phase = hash01(cc * 5 + 2, r * 3 + 9) * 6.283f;
-                float a = 0.08f + 0.20f * (0.5f + 0.5f * (float) Math.sin(timeSec * 1.6f + phase));
-                fillPaint.setColor(((int) (clamp(a, 0f, 0.4f) * 255) << 24) | 0xD6F0F0);
-                float px = sx(wx), py = sy(wy);
-                c.drawRect(px, py, px + 7f * ppu, py + Math.max(1.5f, 1.1f * ppu), fillPaint);
-            }
         }
     }
 

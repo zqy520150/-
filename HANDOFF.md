@@ -14,7 +14,17 @@
 - 打包：`bash build.sh <versionName> <versionCode>` → `dist/ZombiesAndEmpire-<ver>.apk`（会改写 AndroidManifest 的版本号）。
 - 发布：`bash publish.sh <versionName> <versionCode> "更新说明"` → 自动打包并创建 GitHub Release、上传 APK。
 - 安装包同时复制到手机：`/sdcard/Download/僵尸与帝国-v<ver>.apk` 和 `/sdcard/Download/DSH-Go/僵尸与帝国-v<ver>.apk`（用户直接点开安装）。
-- 最新已发布：**v0.11.0 / versionCode 17**（384px 大范围动态海面、河流独立流纹、LOD 延后、山体峰形轮廓、村民/士兵 BFS 绕障寻路、村民到达守卫后才警报、目标占用与分离防同步）。APK 约 3.9MB。
+- 最新已发布：**v0.12.0 / versionCode 18**（真实海面波浪着色器、水循环河流与湖泊、整张图一条连绵大山脉+精细碰撞、低精度分块 LOD 延后、羽化山体）。测试 228 项全过。
+
+## v0.12.0 已实现（真实海/河/山素材与画面）
+- **海面**：删除旧 water8 重复水块。`tools/nature/sea.py` 生成 8 帧 640×640 无缝透明波浪大图 `sea_wave_0..7`；GameView 用 4px/格 水深/海岸底色图（`seaBaseBmp`，浅水青绿→深海蓝平滑渐变）打底，再用双层 `BitmapShader`（不同缩放/旋转/流向/帧偏移）叠加波浪、波光与浪峰；整屏仅 2 次着色器绘制，不再逐格贴水。
+- **海岸/岛**：`buildSeaAndCoastCaches()` 生成 `landField`（陆地覆盖度+噪声，4 采样/格）和 `fieldColor`；分块烘焙时用平滑场重画海岸线，带沙滩过渡与半透明岸边浪花圈，海岸/岛屿轮廓为自然曲线；纯海分块不缓存。
+- **河流（水循环）**：`World.generateHydrology()` 用 `coastDist`+分形噪声生成高程，Priority-Flood 填洼得到流向大海的排水树；在远离海岸的内陆挖 1~2 个湖盆形成 `LAKE`（新地形类型 10，`isOceanTerrain`/不可行走/渲染按水处理）；按汇水累积阈值生成树枝状河网，河宽随汇水量增大并存 `riverWidth`（下游更宽）；`riverFlowDir` 记录每格下游方向。旧版固定 14 条 `flowRiver` 已不再调用（保留函数兼容），旧存档 `riverFlowDir/riverWidth/mountainRanges` 为 null 时有降级。
+- **河道渲染**：新增 `river_water.png` 384×384 无缝河水底纹与 `riverflow.png` 4×2 帧（每帧 384×384）流动贴图；`buildRiverDistanceField()` 从源头沿排水树取折线，Chaikin 两次切角平滑后栅格化中心线，再做 6 采样/格的 chamfer 距离变换 → 河道等宽、转弯圆滑、拐角/斜向不断流；渲染时用 `riverHalfWidthAt()` 取下游宽度，水边/泥岸按距离场抗锯齿，只画在不透明陆地像素上（入海口不拖河岸进海），动态流纹按格旋转到下游方向。
+- **山脉**：`tools/nature/mountains.py` 2× 超采样生成 5 张 512×384 透明底连绵山体 `mountain_range_hi_0..4`（主峰+支脉+雪线+岩层+松林，左右和山脚 alpha 羽化，松林限制在实体山体内）；`tools/nature/gen_masks.py` 从 alpha 生成 `MountainMasks.java`（10×8 格、8 子格/格掩码）。`World.placeMountainRanges()` 只放 **一条大山脉链**（6 张重叠、行抖动≤2、避开海/河道中心），消除多座孤立小山；`World.isWalkable/isBuildable` 与 `Game.canStand` 使用精细掩码，ROCK 格中心被覆盖并写入 terrain（BFS/殖民点/墓地避让），殖民点周围 9×9 检查山体精细边缘，资源/树/果丛不能生成在山体上。山体在 GameView 以整张高清贴图按世界坐标绘制（6 次 draw/frame，不拆格）。
+- **LOD**：`FAR_TILE_PX=6`（旧 9）才用概览；每格 <20px 用新增 `lowChunkCache` 32×32 格 @12px 低精度分块（仍带地形/海岸/河流/山体细节），每格 ≥20px 用 8×8 格 @48px；两个分块缓存各 LRU 128，切换时清掉另一档；概览底色也使用平滑水深色。
+- **保留修复**：BFS 绕障、村民到达守卫/兵营/市政厅才报警、士兵目标稳定、村民分离与目标占用、卡障碍推出、性能优化全部保留；测试 228 项全过（修了 `GameTest` 种树计数被其他村民砍树掩盖的测试脆弱点，断言改为检查新增树对象）。
+- **素材生成**：`tools/make_art.py` 仍生成人物/建筑/地形/旧 mnt 自动拼块；新增 `tools/make_nature_art.py` 一键生成新海/河/山素材并调用 `gen_masks.py` 更新 `MountainMasks.java`。已删除不再使用的旧水块/旧大山水素材与 256 张河道瓦片以减小体积。
 
 ## v0.11.0 已实现（寻路 / 报警时序 / LOD / 海与山）
 - **寻路**：`Game.findPath()` 网格 BFS；`clearLine()` 带身体半径检测；`moveHumanToward()` 直线可走直走、被山/水挡住按路径点绕行。村民报警逃跑、士兵查看警报/追击僵尸均使用；目标占用与行动不再抽搐。
@@ -105,7 +115,7 @@ java -cp tests/out com.zqy.zombieempire.GameTest
   - 海面波光 `drawWaterShimmer()` 固定在世界 96 单位网格上缓慢明暗（不再按秒随机跳位置）；`World` 生成时 `removeTinyIslands(24)` 清掉 <24 格碎岛，海面小岛 `continent=-1`（不再占用 3/4 越界编号）；`MainActivity` 通过反射设置 `layoutInDisplayCutoutMode`（SHORT_EDGES/ALWAYS）铺满刘海屏；`onApplyWindowInsets()` 变化只更新安全边距并重绘，**不再调用 `layoutWorld()` 重置世界**。
 - `MainActivity.java`：全屏沉浸、`setContentView(GameView)`、1.8s 后静默检查更新、onPause/onResume 通知 view；其余更新逻辑同旧版。
 - `AndroidManifest.xml`：`package="com.zqy.zombieempire"`，minSdk 23、targetSdk 30，`android:screenOrientation="landscape"`，权限 INTERNET / ACCESS_NETWORK_STATE / REQUEST_INSTALL_PACKAGES；label 僵尸与帝国；versionName 当前 `0.11.0` versionCode `17`。
-- 素材：`tools/make_art.py`（全部手写像素矩阵/调色板生成 PNG；包含 4 套人类外观、3 套僵尸肤色变体、时代士兵/初始石片士兵/学者、动物、建筑、地形瓦片、图标等；`make_variants()` 生成 `villager_0..3_a/b`、`soldier_e{0..3}_v{0..3}_a/b`、`soldier_e0_stone_v{0..3}_a/b`）。改素材后 `python3 tools/make_art.py`。`assets/sprites/` 目前 344 张 PNG（含 48px hi 地形、64 张山体自动拼块、32 张动态海面帧、天气/危机特效、开始界面插画、按钮素材）；素材源文件约 2MB，APK 约 1.3MB。
+- 素材：`tools/make_art.py`（全部手写像素矩阵/调色板生成 PNG；包含 4 套人类外观、3 套僵尸肤色变体、时代士兵/初始石片士兵/学者、动物、建筑、地形瓦片、图标等；`make_variants()` 生成 `villager_0..3_a/b`、`soldier_e{0..3}_v{0..3}_a/b`、`soldier_e0_stone_v{0..3}_a/b`）。改素材后 `python3 tools/make_art.py`。`assets/sprites/` 现在包含 48px hi 地形、64 张旧山体自动拼块（旧存档兼容）、5 张 512×384 新山脉、8 张 640px 海面波浪帧、`riverflow.png`、`river_water.png`、天气/危机特效、开始界面插画、按钮素材等；新增素材约 10MB 级，APK 体积可增大。
 - 预览图在 `tools/preview/`（不是游戏运行画面，仅调试/预览）。
 
 ## 最近用户要求（v0.3.0 / v0.4.x / v0.5.0 已做）
@@ -155,6 +165,8 @@ java -cp tests/out com.zqy.zombieempire.GameTest
 - **v0.8.0**：取消集结点、士兵固定守兵营/市政厅；僵尸聚落 AI 重做（等级智力、绕障/报信/组队夜袭/撤退/回防、墓地/骨塔/图腾可攻打）；观察者点空白收起面板与短教程；群山改为跨格程序化不规则山峰；种子减量+上限+过期、树 60s 长成、木材基础4/伐木场+1；定时尸潮夜袭预警、维护费（额外口粮+建筑维护+受损维修）；危机真实效果与专属视觉、没防住可拆建筑/感染但可重建；开始界面重做删底部小字；整体 UI 打磨；测试 223 项全过
 - **v0.9.0**：高清素材化（48px 地形瓦片/预渲染连绵大山/天气危机特效贴图/开始界面整幅插画/按钮素材）；移除每帧程序化山体与天气粒子循环，山体烘焙进分块缓存；山改为整座连绵大山脉素材；素材透明漏洞修复；APK 约 800KB，测试 223 项全过
 - **v0.10.0**：动态海面 8 帧无缝水波（2×2 合并+象限裁剪）、远景 LOD 干净色块概览并隐藏细小物件、山体改为 48px 自动拼块与碰撞格一致、人物身体半径碰撞+卡山自动推出、村民发现僵尸跑去向士兵/兵营报信并触发士兵查看（不再原地抽搐）；测试 227 项全过，APK 约 1.3MB
+- **v0.11.0**：384px 大范围动态海面与河流独立流纹；LOD 延后；山体柱顶不规则山峰+斜坡边；草地去掉树叶纹；村民/士兵 BFS 绕障寻路；村民到达守卫后才报警；士兵目标不抽搐；村民分离与目标占用；测试 228 项全过
+- **v0.12.0**：真实海面（640px 8 帧双层波浪着色器+平滑水深渐变+岸边浪花）、水循环河流与湖泊（高程 Priority-Flood 汇水、树枝状水系、平滑距离场连续弯曲河道、上游细下游宽、流纹沿流向、入海无河岸残留）、整图一条连绵大山脉（512×384 高清山体素材链+羽化边缘+山脚松林+8 子格/格精细碰撞）、低精度分块 LOD 延后到每格 6px 才概览；测试 228 项全过
 
 ## 新会话快速开场建议
-直接说：“继续做《僵尸与帝国》，先读 `/root/workspace/zombies-empire/HANDOFF.md`，项目在 `/root/workspace/zombies-empire`，token/签名路径见文档。当前 v0.7.0 已发布，下一步按我新需求改。自动模拟/平衡优化是给你的开发规则，不是游戏功能。”
+直接说：“继续做《僵尸与帝国》，先读 `/root/workspace/zombies-empire/HANDOFF.md`，项目在 `/root/workspace/zombies-empire`，token/签名路径见文档。当前 v0.12.0 已发布，下一步按我新需求改。自动模拟/平衡优化是给你的开发规则，不是游戏功能。”

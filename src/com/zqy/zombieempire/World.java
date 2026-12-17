@@ -16,7 +16,7 @@ public class World implements Serializable {
     public static final float WIDTH = COLS * TILE, HEIGHT = ROWS * TILE;
 
     public static final byte DEEP = 0, OCEAN = 1, SHALLOW = 2, RIVER = 3, BEACH = 4,
-            GRASS = 5, FOREST = 6, ROCK = 7, GRAVE = 8, BRIDGE = 9;
+            GRASS = 5, FOREST = 6, ROCK = 7, GRAVE = 8, BRIDGE = 9, LAKE = 10;
     /** 类地球的单块大陆世界：一整块大陆被海洋包围，内陆有河流；不再复制一堆平行岛 */
     public static final int CONTINENTS = 1;
 
@@ -42,6 +42,12 @@ public class World implements Serializable {
     private int riverCount = 0;
     /** 山体轮廓是否已经做过自然峰形整理（旧存档读取时会补做一次） */
     private boolean mountainsShaped = false;
+    /** 预渲染大山素材的放置列表：{col,row,variant,flip}；新世界使用，旧存档为 null。 */
+    public ArrayList<int[]> mountainRanges = new ArrayList<int[]>();
+    /** 每格河流下游方向（0=E,1=SE,2=S,3=SW,4=W,5=NW,6=N,7=NE），-1 表示无；旧存档为 null。 */
+    public byte[] riverFlowDir = null;
+    /** 每格河道半宽（单位 0.01 格，按汇水量从上游到下游逐渐变宽），0 表示非河道；旧存档为 null。 */
+    public byte[] riverWidth = null;
 
     public World(long seed) {
         this.seed = seed;
@@ -91,7 +97,7 @@ public class World implements Serializable {
     }
 
     public static boolean isOceanTerrain(byte t) {
-        return t == DEEP || t == OCEAN || t == SHALLOW;
+        return t == DEEP || t == OCEAN || t == SHALLOW || t == LAKE;
     }
 
     public boolean isOcean(float x, float y) { return isOceanTerrain(terrainAt(x, y)); }
@@ -99,7 +105,7 @@ public class World implements Serializable {
     /** 可放建筑的陆地：草地、森林、沙滩（岩石、河流、墓地、桥不可建） */
     public boolean isBuildable(float x, float y) {
         byte t = terrainAt(x, y);
-        return t == GRASS || t == FOREST || t == BEACH;
+        return (t == GRASS || t == FOREST || t == BEACH) && !isMountainBlocked(x, y);
     }
 
     /** 圆形范围是否都可建造（粗略采样 5 点） */
@@ -113,8 +119,44 @@ public class World implements Serializable {
     /** 陆地单位能否踏入：海洋和山岩/悬崖不可（岩石是竖着的障碍，不再是平地），河流/森林可只是减速 */
     public boolean isWalkable(float x, float y) {
         byte t = terrainAt(x, y);
-        return t != DEEP && t != OCEAN && t != SHALLOW && t != ROCK;
+        if (t == DEEP || t == OCEAN || t == SHALLOW || t == LAKE || t == ROCK) return false;
+        // 预渲染山脉贴图边缘使用 8 子格/格的精细碰撞，视觉轮廓与不可通行范围一致
+        return !isMountainBlocked(x, y);
     }
+
+    /** 是否被山脉素材的不透明像素（精细 8 子格/格）挡住。 */
+    public boolean isMountainBlocked(float x, float y) {
+        if (mountainRanges == null || mountainRanges.isEmpty()) return false;
+        float tx = x / TILE, ty = y / TILE;
+        for (int i = 0; i < mountainRanges.size(); i++) {
+            int[] mr = mountainRanges.get(i);
+            int col = mr[0], row = mr[1], variant = mr[2];
+            boolean flip = mr[3] != 0;
+            if (tx < col || ty < row || tx >= col + MountainMasks.RANGE_W_TILES
+                    || ty >= row + MountainMasks.RANGE_H_TILES) continue;
+            int fx = (int) ((tx - col) * MountainMasks.SUB_PER_TILE);
+            int fy = (int) ((ty - row) * MountainMasks.SUB_PER_TILE);
+            if (fx >= 0 && fy >= 0 && MountainMasks.blocked(variant, fx, fy, flip)) return true;
+        }
+        return false;
+    }
+
+    public boolean hasMountainRanges() { return mountainRanges != null && !mountainRanges.isEmpty(); }
+    public int mountainRangeCount() { return mountainRanges == null ? 0 : mountainRanges.size(); }
+    public int[] mountainRange(int i) { return mountainRanges.get(i); }
+    public int riverFlowDirAt(int c, int r) {
+        if (riverFlowDir == null || !inBounds(c, r)) return -1;
+        return riverFlowDir[r * COLS + c];
+    }
+
+    public float riverHalfWidthAt(int c, int r) {
+        if (riverWidth == null || !inBounds(c, r)) return 0.30f;
+        int v = riverWidth[r * COLS + c] & 255;
+        if (v <= 0) return 0.30f;
+        return v / 100f;
+    }
+
+    public boolean hasRiverWidth() { return riverWidth != null; }
 
     /** 地形对陆地单位的速度倍率 */
     public float landSpeedFactor(float x, float y) {
@@ -249,8 +291,8 @@ public class World implements Serializable {
                 int cid;
                 if (v > 0.07f) {
                     cid = contId[id];
-                    if (v > 0.80f + rockN * 0.16f) t = ROCK;
-                    else if (v < 0.16f) t = BEACH;
+                    // 山体不再由噪声铺满整块大陆，而是在河流之后按预渲染大山脉的轮廓放置
+                    if (v < 0.16f) t = BEACH;
                     else if (forestN > 0.52f && v < 0.62f) t = FOREST;
                     else t = GRASS;
                 } else {
@@ -318,7 +360,12 @@ public class World implements Serializable {
 
         collectLandCells();
         computeCoastDist();
-        generateRivers(rng);
+        if (riverFlowDir == null || riverFlowDir.length != COLS * ROWS) {
+            riverFlowDir = new byte[COLS * ROWS];
+            java.util.Arrays.fill(riverFlowDir, (byte) -1);
+        }
+        generateHydrology();
+        placeMountainRanges(rng);
         placeColonySites(rng);
         placePortals(rng);
         shapeMountainsIfNeeded();
@@ -331,6 +378,7 @@ public class World implements Serializable {
     public void shapeMountainsIfNeeded() {
         if (mountainsShaped) return;
         mountainsShaped = true;
+        if (mountainRanges != null && !mountainRanges.isEmpty()) return; // 新世界由大山脉素材决定轮廓
         for (int c = 2; c < COLS - 2; c++) {
             for (int r = 2; r < ROWS - 2; r++) {
                 if (terrainCell(c, r) != ROCK) continue;
@@ -431,6 +479,217 @@ public class World implements Serializable {
         }
     }
 
+    /** 小顶堆（按 key 比较）用于 Priority-Flood 填洼。 */
+    private static void heapPush(int[] heap, int[] sizeRef, float[] key, int id) {
+        int i = sizeRef[0]++;
+        heap[i] = id;
+        while (i > 0) {
+            int p = (i - 1) >> 1;
+            if (key[heap[p]] <= key[heap[i]]) break;
+            int t = heap[p]; heap[p] = heap[i]; heap[i] = t;
+            i = p;
+        }
+    }
+
+    private static int heapPop(int[] heap, int[] sizeRef, float[] key) {
+        int n = --sizeRef[0];
+        int top = heap[0];
+        heap[0] = heap[n];
+        int i = 0;
+        while (true) {
+            int l = i * 2 + 1, r = l + 1, m = i;
+            if (l < n && key[heap[l]] < key[heap[m]]) m = l;
+            if (r < n && key[heap[r]] < key[heap[m]]) m = r;
+            if (m == i) break;
+            int t = heap[m]; heap[m] = heap[i]; heap[i] = t;
+            i = m;
+        }
+        return top;
+    }
+
+    /**
+     * 水循环式水系：用高程场做 Priority-Flood 填洼，得到每格流向海的排水树；
+     * 低洼处成湖（LAKE），按汇水累积量生成树枝状河网（RIVER），全部最终流向海/湖。
+     * 不使用横平竖直的固定走向，也不依赖 14 条手工线。
+     */
+    private void generateHydrology() {
+        int n = COLS * ROWS;
+        float[] elev = new float[n];
+        long sA = seed * 53 + 101, sB = seed * 71 + 211;
+        for (int r = 0; r < ROWS; r++) {
+            for (int c = 0; c < COLS; c++) {
+                int id = r * COLS + c;
+                byte t = terrain[id];
+                if (isOceanTerrain(t)) { elev[id] = 0f; continue; }
+                float base = (float) Math.pow(Math.max(0, coastDist[id]), 0.88f) * 34f;
+                float hills = (fbm(c * 0.055f + 3.1f, r * 0.055f + 7.7f, 4, sA) - 0.5f) * 220f;
+                float detail = (fbm(c * 0.17f + 1.3f, r * 0.17f + 4.9f, 3, sB) - 0.5f) * 44f;
+                elev[id] = Math.max(5f, 18f + base + hills + detail);
+            }
+        }
+        // 在远离海岸的内陆挖 1~2 个天然湖盆（水循环里的湖泊）；填洼后它们会成为真实积水湖，
+        // 上游河流汇入湖泊，再从湖的出水口继续流向大海。
+        Random lrng = new Random(seed ^ 0x9E3779B97F4A7C15L);
+        int basins = 0;
+        for (int attempt = 0; attempt < 400 && basins < 2; attempt++) {
+            int c = 4 + lrng.nextInt(COLS - 8), r = 4 + lrng.nextInt(ROWS - 8);
+            int id = r * COLS + c;
+            if (isOceanTerrain(terrain[id]) || coastDist[id] < 9) continue;
+            byte tt = terrain[id];
+            if (tt != GRASS && tt != FOREST) continue;
+            int rad = 4 + lrng.nextInt(3);
+            float depth = 120f + lrng.nextFloat() * 90f;
+            boolean clash = false;
+            for (int dr = -rad * 2; dr <= rad * 2 && !clash; dr++) {
+                for (int dc = -rad * 2; dc <= rad * 2; dc++) {
+                    int nc = c + dc, nr = r + dr;
+                    if (!inBounds(nc, nr)) continue;
+                    if (terrain[nr * COLS + nc] == LAKE) { clash = true; break; }
+                }
+            }
+            if (clash) continue;
+            for (int dr = -rad - 1; dr <= rad + 1; dr++) {
+                for (int dc = -rad - 1; dc <= rad + 1; dc++) {
+                    int nc = c + dc, nr = r + dr;
+                    if (!inBounds(nc, nr)) continue;
+                    int ni = nr * COLS + nc;
+                    if (isOceanTerrain(terrain[ni])) continue;
+                    float d = (float) Math.sqrt(dc * dc + dr * dr) / rad;
+                    if (d >= 1f) continue;
+                    float fall = (1f - d * d);
+                    float drop = depth * fall * fall;
+                    elev[ni] = Math.max(2f, elev[ni] - drop);
+                }
+            }
+            basins++;
+        }
+        float[] fill = new float[n];
+        java.util.Arrays.fill(fill, Float.MAX_VALUE);
+        boolean[] done = new boolean[n];
+        int[] parent = new int[n];
+        java.util.Arrays.fill(parent, -1);
+        int[] order = new int[n];
+        int ordN = 0;
+        int[] heap = new int[n * 6 + 16];
+        int[] heapSize = {0};
+        for (int i = 0; i < n; i++) {
+            if (isOceanTerrain(terrain[i])) {
+                fill[i] = 0f;
+                heapPush(heap, heapSize, fill, i);
+            }
+        }
+        int[] dc8 = {1, -1, 0, 0, 1, 1, -1, -1};
+        int[] dr8 = {0, 0, 1, -1, 1, -1, 1, -1};
+        while (heapSize[0] > 0) {
+            int id = heapPop(heap, heapSize, fill);
+            if (done[id]) continue;
+            done[id] = true;
+            order[ordN++] = id;
+            int c = id % COLS, r = id / COLS;
+            float lvl = fill[id];
+            for (int k = 0; k < 8; k++) {
+                int nc = c + dc8[k], nr = r + dr8[k];
+                if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue;
+                int ni = nr * COLS + nc;
+                if (done[ni]) continue;
+                float nl = Math.max(lvl, elev[ni]);
+                if (nl < fill[ni]) {
+                    fill[ni] = nl;
+                    parent[ni] = id;
+                    heapPush(heap, heapSize, fill, ni);
+                }
+            }
+        }
+        // 低洼盆地成湖：填洼深度和面积足够的洼地转为 LAKE
+        boolean[] dep = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            if (!isOceanTerrain(terrain[i]) && fill[i] > elev[i] + 0.35f) dep[i] = true;
+        }
+        boolean[] seen = new boolean[n];
+        int[] stack = new int[n];
+        int[] comp = new int[n];
+        int lakeCells = 0;
+        for (int i = 0; i < n; i++) {
+            if (!dep[i] || seen[i]) continue;
+            int sp = 0, cp = 0;
+            stack[sp++] = i; seen[i] = true;
+            float maxDepth = 0f;
+            while (sp > 0) {
+                int cur = stack[--sp];
+                comp[cp++] = cur;
+                maxDepth = Math.max(maxDepth, fill[cur] - elev[cur]);
+                int c = cur % COLS, r = cur / COLS;
+                for (int k = 0; k < 8; k++) {
+                    int nc = c + dc8[k], nr = r + dr8[k];
+                    if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue;
+                    int ni = nr * COLS + nc;
+                    if (!dep[ni] || seen[ni]) continue;
+                    seen[ni] = true;
+                    stack[sp++] = ni;
+                }
+            }
+            if (cp >= 4 && maxDepth > 0.6f && cp <= 400) {
+                for (int k = 0; k < cp; k++) {
+                    int id = comp[k];
+                    terrain[id] = LAKE;
+                    continent[id] = -1;
+                    lakeCells++;
+                }
+            }
+        }
+        // 湖改成水面后重算陆地集合/离岸距离，后面殖民点和山体避让使用
+        if (lakeCells > 0) {
+            collectLandCells();
+            computeCoastDist();
+        }
+        riverCount = 0;
+        if (riverFlowDir == null || riverFlowDir.length != n) {
+            riverFlowDir = new byte[n];
+        }
+        java.util.Arrays.fill(riverFlowDir, (byte) -1);
+        if (riverWidth == null || riverWidth.length != n) riverWidth = new byte[n];
+        java.util.Arrays.fill(riverWidth, (byte) 0);
+        // 汇水累积：沿 Priority-Flood 的排水树从高到低累加
+        int[] acc = new int[n];
+        java.util.Arrays.fill(acc, 1);
+        for (int i = ordN - 1; i >= 0; i--) {
+            int id = order[i];
+            int p = parent[id];
+            if (p >= 0) acc[p] += acc[id];
+        }
+        // 阈值按陆地比例自适应：约 2.2% 的陆地格成为河道，保证每张图都有树枝状水系
+        int landN = 0;
+        for (int i = 0; i < n; i++) if (!isOceanTerrain(terrain[i])) landN++;
+        int target = Math.max(120, Math.min(1200, landN / 70));
+        int thr = 1;
+        // 用直方式近似找分位数阈值
+        for (int t = 4; t <= 100000; t = (t < 32 ? t + 1 : (int) (t * 1.25f))) {
+            int cnt = 0;
+            for (int i = 0; i < n; i++) {
+                if (!isOceanTerrain(terrain[i]) && acc[i] >= t) cnt++;
+            }
+            thr = t;
+            if (cnt <= target) break;
+        }
+        for (int r = 0; r < ROWS; r++) {
+            for (int c = 0; c < COLS; c++) {
+                int id = r * COLS + c;
+                if (isOceanTerrain(terrain[id])) continue;
+                if (acc[id] < thr) continue;
+                int p = parent[id];
+                if (p < 0) continue;
+                terrain[id] = RIVER;
+                riverFlowDir[id] = (byte) dirIndex((p % COLS) - c, (p / COLS) - r);
+                // 河宽随汇水量增大：上游是细流，下游逐渐变宽（半宽 0.26~1.25 格）
+                float ratio = acc[id] / (float) Math.max(1, thr);
+                float hw = 0.26f + 0.64f * (1f - (float) Math.exp(-(ratio - 1f) / 5.0f));
+                if (hw > 1.25f) hw = 1.25f;
+                riverWidth[id] = (byte) Math.max(1, Math.round(hw * 100f));
+                riverCount++;
+            }
+        }
+    }
+
     private void generateRivers(Random rng) {
         for (int ci = 0; ci < CONTINENTS; ci++) {
             ArrayList<int[]> cells = landCells[ci];
@@ -461,10 +720,13 @@ public class World implements Serializable {
     private void flowRiver(int sc, int sr, Random rng) {
         boolean[] visited = new boolean[COLS * ROWS];
         int c = sc, r = sr;
-        int[] dc = {1, -1, 0, 0, 1, 1, -1, -1};
-        int[] dr = {0, 0, 1, -1, 1, -1, 1, -1};
+        // 只用上下左右四邻接：河道格在边上一定有重叠连接，不会出现斜角只靠一个点相接的断流
+        int[] dc = {1, -1, 0, 0};
+        int[] dr = {0, 0, 1, -1};
         float driftX = rng.nextFloat() * 2f - 1f;
         float driftY = rng.nextFloat() * 2f - 1f;
+        int lastDc = 0, lastDr = 0;
+        boolean haveDir = false;
         for (int step = 0; step < 400; step++) {
             if (!inBounds(c, r)) break;
             int id = r * COLS + c;
@@ -497,14 +759,129 @@ public class World implements Serializable {
                 if (visited[ni]) continue;
                 float score = coastDist[ni] + rng.nextFloat() * 1.35f
                         - (dc[k] * meanderX + dr[k] * meanderY) * 0.35f;
+                // 方向惯性：尽量保持直行，偶尔转弯；避免每格都拐成阶梯状
+                if (haveDir) {
+                    int dot = dc[k] * lastDc + dr[k] * lastDr;
+                    if (dot < 0) score += 7.0f;
+                    else if (dot == 0) score += 1.35f;
+                }
                 if (score < bestScore) { bestScore = score; bestC = nc; bestR = nr; }
             }
             if (bestC < 0) {
                 // 没有更合适的邻居（可能被围住），停
                 break;
             }
+            int curId = r * COLS + c;
+            if (terrain[curId] == RIVER && riverFlowDir != null) {
+                riverFlowDir[curId] = (byte) dirIndex(bestC - c, bestR - r);
+            }
+            lastDc = bestC - c; lastDr = bestR - r; haveDir = true;
             if (isOceanTerrain(terrainCell(bestC, bestR))) break;
             c = bestC; r = bestR;
+        }
+    }
+
+    /** 8 方向编号：0=E,1=SE,2=S,3=SW,4=W,5=NW,6=N,7=NE */
+    private static int dirIndex(int dc, int dr) {
+        if (dr == 0) return dc > 0 ? 0 : 4;
+        if (dc == 0) return dr > 0 ? 2 : 6;
+        if (dc > 0) return dr > 0 ? 1 : 7;
+        return dr > 0 ? 3 : 5;
+    }
+
+    /**
+     * 放置预渲染的大山脉（512x384 透明底 PNG，10x8 格）。按链状横向拼接成连绵山脉；
+     * 贴图不透明范围完全落在陆地上，不可通行范围由 MountainMasks 的精细掩码决定，
+     * 同时把中心被山体覆盖的格子标成 ROCK，供 BFS 寻路、殖民点/墓地避让使用。
+     */
+    private void placeMountainRanges(Random rng) {
+        if (mountainRanges == null) mountainRanges = new ArrayList<int[]>();
+        mountainRanges.clear();
+        ArrayList<int[]> cells = landCells[0];
+        if (cells == null || cells.isEmpty()) return;
+        int placedChains = 0;
+        // 整张图只放一条连绵的大山脉：由 3~6 张 512x384 山体素材首尾重叠拼成一座大山，
+        // 不再到处散落多座孤立小山（用户反馈多块山显得突兀）。
+        int[] lens = {6, 5, 4, 3};
+        for (int li = 0; li < lens.length && placedChains == 0; li++) {
+            int len = Math.min(lens[li], 6);
+            for (int attempt = 0; attempt < 900 && placedChains == 0; attempt++) {
+                int[] cell = cells.get(rng.nextInt(cells.size()));
+                int cc = cell[0], cr = cell[1];
+                byte ct = terrainCell(cc, cr);
+                if ((ct != GRASS && ct != FOREST) || coastDist[cr * COLS + cc] < 5) continue;
+                int baseCol = cc - 5, baseRow = cr - 4;
+                if (baseCol < 2 || baseRow < 2 || baseRow + MountainMasks.RANGE_H_TILES + 2 >= ROWS) continue;
+                if (baseCol + (len - 1) * 7 + MountainMasks.RANGE_W_TILES > COLS - 2) continue;
+                int[][] cand = new int[len][];
+                boolean ok = true;
+                for (int j = 0; j < len && ok; j++) {
+                    int col = baseCol + j * 7 + (j > 0 ? rng.nextInt(3) - 1 : 0);
+                    int row = baseRow + (j > 0 ? rng.nextInt(5) - 2 : 0);
+                    if (j > 0 && Math.abs(row - cand[j - 1][1]) > 2) row = cand[j - 1][1] + (row > cand[j - 1][1] ? 2 : -2);
+                    int variant = rng.nextInt(MountainMasks.VARIANTS);
+                    boolean flip = rng.nextBoolean();
+                    if (!rangePlacementValid(col, row, variant, flip, true)) { ok = false; break; }
+                    cand[j] = new int[]{col, row, variant, flip ? 1 : 0};
+                }
+                if (!ok) continue;
+                for (int j = 0; j < len; j++) {
+                    int[] rr = cand[j];
+                    mountainRanges.add(rr);
+                    stampMountainRock(rr[0], rr[1], rr[2], rr[3] != 0);
+                }
+                placedChains = 1;
+            }
+        }
+        // 兜底：至少放下一座单山脉，保证地图有山
+        if (placedChains == 0) {
+            for (int attempt = 0; attempt < 2500 && placedChains == 0; attempt++) {
+                int[] cell = cells.get(rng.nextInt(cells.size()));
+                int cc = cell[0], cr = cell[1];
+                byte ct = terrainCell(cc, cr);
+                if (ct != GRASS && ct != FOREST) continue;
+                int col = cc - 5, row = cr - 4;
+                int variant = rng.nextInt(MountainMasks.VARIANTS);
+                boolean flip = rng.nextBoolean();
+                if (!rangePlacementValid(col, row, variant, flip, false)) continue;
+                int[] rr = new int[]{col, row, variant, flip ? 1 : 0};
+                mountainRanges.add(rr);
+                stampMountainRock(col, row, variant, flip);
+                placedChains = 1;
+            }
+        }
+    }
+
+    /** 山体放置校验：不压海、不把河道中心变成山岩、不大面积重叠已有山脉。 */
+    private boolean rangePlacementValid(int col, int row, int variant, boolean flip, boolean avoidExisting) {
+        if (col < 1 || row < 1 || col + MountainMasks.RANGE_W_TILES > COLS - 1
+                || row + MountainMasks.RANGE_H_TILES > ROWS - 1) return false;
+        int bodyTiles = 0, overlapRock = 0;
+        for (int ty = 0; ty < MountainMasks.RANGE_H_TILES; ty++) {
+            for (int tx = 0; tx < MountainMasks.RANGE_W_TILES; tx++) {
+                if (MountainMasks.tileEmpty(variant, tx, ty, flip)) continue;
+                int c = col + tx, r = row + ty;
+                byte t = terrainCell(c, r);
+                if (isOceanTerrain(t)) return false;
+                if (MountainMasks.tileCenterBlocked(variant, tx, ty, flip)) {
+                    if (t == RIVER) return false;
+                    bodyTiles++;
+                    if (t == ROCK) overlapRock++;
+                }
+            }
+        }
+        if (bodyTiles < 6) return false;
+        if (avoidExisting && overlapRock > bodyTiles / 2) return false;
+        return true;
+    }
+
+    private void stampMountainRock(int col, int row, int variant, boolean flip) {
+        for (int ty = 0; ty < MountainMasks.RANGE_H_TILES; ty++) {
+            for (int tx = 0; tx < MountainMasks.RANGE_W_TILES; tx++) {
+                if (MountainMasks.tileCenterBlocked(variant, tx, ty, flip)) {
+                    terrainSetRaw(col + tx, row + ty, ROCK);
+                }
+            }
         }
     }
 
@@ -528,11 +905,21 @@ public class World implements Serializable {
                 int cd = coastDist[id];
                 if (cd < 2 || cd > 7) continue;
                 boolean clear = true;
-                for (int dr = -2; dr <= 2 && clear; dr++) {
-                    for (int dc = -2; dc <= 2; dc++) {
+                for (int dr = -3; dr <= 3 && clear; dr++) {
+                    for (int dc = -3; dc <= 3; dc++) {
                         byte tt = terrainCell(c + dc, r + dr);
                         if (tt == RIVER || tt == ROCK || isOceanTerrain(tt) || tt == GRAVE) { clear = false; break; }
                     }
+                }
+                // 山脉贴图有 8 子格/格的精细碰撞边缘：殖民点周围 1 格半径内也不能压到山体
+                if (clear) {
+                    float cwx = (c + 0.5f) * TILE, cwy = (r + 0.5f) * TILE;
+                    for (int k = 0; k < 8 && clear; k++) {
+                        double a = k * Math.PI / 4.0;
+                        if (isMountainBlocked(cwx + (float) Math.cos(a) * TILE,
+                                cwy + (float) Math.sin(a) * TILE)) clear = false;
+                    }
+                    if (isMountainBlocked(cwx, cwy)) clear = false;
                 }
                 if (clear) good.add(new int[]{c, r});
             }
@@ -565,7 +952,7 @@ public class World implements Serializable {
                     if (t != GRASS && t != FOREST && t != BEACH) continue;
                     float px = (c + 0.5f) * TILE, py = (r + 0.5f) * TILE;
                     float ds = dist(px, py, sx, sy);
-                    if (ds < 120f || ds > 560f) continue;
+                    if (ds < 175f || ds > 560f) continue;
                     boolean clash = false;
                     for (int j = 0; j < portalCount; j++) {
                         if (dist(px, py, portalX[j], portalY[j]) < 150f) { clash = true; break; }
@@ -576,7 +963,10 @@ public class World implements Serializable {
                     for (int dr = -1; dr <= 1 && !nearBad; dr++) {
                         for (int dc2 = -1; dc2 <= 1; dc2++) {
                             byte tt = terrainCell(c + dc2, r + dr);
-                            if (isOceanTerrain(tt) || tt == ROCK) { nearBad = true; break; }
+                            if (isOceanTerrain(tt) || tt == ROCK || tt == RIVER) { nearBad = true; break; }
+                            if (isMountainBlocked((c + dc2 + 0.5f) * TILE, (r + dr + 0.5f) * TILE)) {
+                                nearBad = true; break;
+                            }
                         }
                     }
                     if (nearBad) continue;
@@ -623,6 +1013,7 @@ public class World implements Serializable {
             case OCEAN: return 0xFF225D80;
             case SHALLOW: return 0xFF3E93A8;
             case RIVER: return 0xFF4FA6BE;
+            case LAKE: return 0xFF2F7F9C;
             case BEACH: return 0xFFC9B37E;
             case GRASS: return 0xFF5B9440;
             case FOREST: return 0xFF3E7434;

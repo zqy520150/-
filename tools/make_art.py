@@ -3616,15 +3616,8 @@ def main():
     for mask in range(16):
         for v in range(4):
             put_img("mnt_%d_%d" % (mask, v), make_mountain_tile(mask, v, 5000 + mask * 17 + v))
-    for kind in ("deep", "ocean", "shallow", "river"):
-        for fr in range(8):
-            put_img("water8_%s_0_%d" % (kind, fr), make_water_frame(kind, 0, fr, 384))
-    for i in range(6):
-        put_img("mountain_massif_%d" % i, make_mountain_massif(1300 + i))
-    for i in range(4):
-        put_img("mountain_range_%d" % i, make_mountain_massif(1350 + i, 384, 288))
-    for i in range(4):
-        put_img("mountain_ridge_%d" % i, make_mountain_ridge(1400 + i))
+    # 大型海面波浪、真实河流与连绵山脉改用 tools/make_nature_art.py 离线生成
+    # （旧 water8 / mountain_massif / mountain_range / mountain_ridge 素材已移除）
     for k, v in make_weather_assets().items():
         put_img(k, v)
     put_img("ui_btn_gold", make_ui_button(True))
@@ -3632,6 +3625,15 @@ def main():
     put_img("start_bg", make_start_bg(made))
 
     make_variants()
+
+    # 生成高清自然素材（海/河/山）与山体精细碰撞掩码
+    try:
+        import sys as _sys, os as _os
+        _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "nature"))
+        import make_nature_art
+        make_nature_art.main()
+    except Exception as _e:
+        print("nature art generation skipped:", _e)
 
     # 预览：把所有素材按类别贴到一张大图上，放大 3 倍方便检查
     scale = 3

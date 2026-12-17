@@ -1270,6 +1270,7 @@ public class Game implements Serializable {
         byte t = world.terrainAt(x, y);
         if (t != World.GRASS && t != World.FOREST) return false;
         if (world.continentAt(x, y) < 0) return false;
+        if (!world.isWalkable(x, y)) return false;
         for (Building b : buildings) {
             if (!b.alive) continue;
             float dx = x - b.x, dy = y - b.y;
@@ -1348,6 +1349,7 @@ public class Game implements Serializable {
         byte t = world.terrainAt(x, y);
         if (t != World.GRASS && t != World.FOREST) return false;
         if (world.continentAt(x, y) < 0) return false;
+        if (!world.isWalkable(x, y)) return false;
         for (int i = 0; i < portalCount; i++) if (dist(x, y, portalX[i], portalY[i]) < 64f) return false;
         for (Building b : buildings) {
             if (!b.alive) continue;
