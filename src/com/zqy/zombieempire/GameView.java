@@ -65,10 +65,9 @@ public class GameView extends View {
     private static final int CHUNK_TILES = 8;
     private static final int OVERVIEW_PX = 8;
     private static final int LOW_TILE_PX = 12;
-    private static final int LOW_CHUNK_TILES = 32;
     /** 远景概览只在这一屏每格像素以下才启用（比旧版 9px 更晚切概览）。 */
     private static final float FAR_TILE_PX = 6f;
-    /** 每格显示像素小于此值时改用 12px/格的低精度分块，继续保留地形细节和山体/水波。 */
+    /** 每格显示像素小于此值时改用整图预渲染的 12px/格陆地层（保留地形细节与海岸/河流）。 */
     private static final float DETAIL_MIN_TILE_PX = 20f;
     /** 海岸平滑场每格采样数（用于自然海岸线、沙滩边、岸边浪花）。 */
     private static final int FIELD_STEP = 4;
@@ -79,15 +78,9 @@ public class GameView extends View {
 
     private final LinkedHashMap<Long, Bitmap> chunkCache = new LinkedHashMap<Long, Bitmap>(64, 0.75f, true) {
         @Override protected boolean removeEldestEntry(java.util.Map.Entry<Long, Bitmap> eldest) {
-            return size() > 128;
+            return size() > 256;
         }
     };
-    private final LinkedHashMap<Long, Bitmap> lowChunkCache = new LinkedHashMap<Long, Bitmap>(64, 0.75f, true) {
-        @Override protected boolean removeEldestEntry(java.util.Map.Entry<Long, Bitmap> eldest) {
-            return size() > 128;
-        }
-    };
-    private boolean usingLowLod = false;
     private Bitmap emptyChunk;
     private Bitmap seaBaseBmp;
     /** 海岸/陆地平滑场：byte 0..255 陆地覆盖度，FIELD_STEP 采样/格。 */
@@ -112,6 +105,8 @@ public class GameView extends View {
     private final Paint chunkFilterPaint = new Paint();
     private Bitmap minimapBmp;
     private Bitmap overviewBmp;
+    /** 中等缩放用整图预渲染陆地层（12px/格，海面透明）；一次烘焙进基础内存，缩放时不再重建分块。 */
+    private Bitmap midMapBmp;
     // 开始界面 / 存档
     private boolean startScreen = true;
     private boolean saveAvailable = false;
@@ -312,12 +307,12 @@ public class GameView extends View {
     private static final int C_WOOD = 0xFFE8D3A8;
     private static final int C_FOOD = 0xFFF2B57A;
     private static final String ANNOUNCEMENT =
-            "v0.12.0 更新：\n"
-            + "1. 海面重做：8 帧 640px 无缝波浪贴图，叠加平滑水深渐变与动态波浪着色器，深浅水过渡、波光与岸边浪花更自然。\n"
-            + "2. 河流重做：按高程和汇水量模拟树枝状水系，河流顺地势流入大海，低洼处形成湖泊；河道按距离场画成连续弯曲、上游细下游宽的河流，流纹沿流向流动，入海口不再拖着一条河岸进海。\n"
-            + "3. 山脉重做：整张地图只保留一条连绵大山脉，多张 512×384 高清山体首尾重叠成一座大山，带山脊、主峰、雪线、岩层、山脚松林与羽化边缘；山体不透明范围与 8 子格/格精细碰撞一致，生物不能进山，建筑/树/果丛也不会压山。\n"
-            + "4. 远景 LOD 延后：新增 12px/格低精度分块，概览只在更远缩放（每格 6px 以下）才启用。\n"
-            + "5. 保持寻路、报警、士兵不抽搐、村民分离与目标占用等修复；测试 228 项全部通过。";
+            "v0.12.1 更新：\n"
+            + "1. 修复缩放卡顿：取消分块缓存切换时的整批清空重建，改为把中等缩放画面一次性预渲染成整图陆地层常驻内存（12px/格，透明海面），缩放时只做整图缩放绘制，不再逐帧重建分块。\n"
+            + "2. 海面重做：8 帧 640px 无缝波浪贴图，叠加平滑水深渐变与动态波浪着色器，深浅水过渡、波光与岸边浪花更自然。\n"
+            + "3. 河流重做：按高程和汇水量模拟树枝状水系，河流顺地势流入大海，低洼处形成湖泊；河道按距离场画成连续弯曲、上游细下游宽的河流，流纹沿流向流动，入海口不再拖着一条河岸进海。\n"
+            + "4. 山脉重做：整张地图只保留一条连绵大山脉，多张 512×384 高清山体首尾重叠成一座大山；山体不透明范围与 8 子格/格精细碰撞一致，生物不能进山。\n"
+            + "5. 远景 LOD 延后：概览只在每格 6px 以下才启用；测试 228 项全部通过。";
 
     public GameView(Context context) {
         super(context);
@@ -607,11 +602,11 @@ public class GameView extends View {
     private void buildWorldCaches() {
         if (world == null) return;
         chunkCache.clear();
-        lowChunkCache.clear();
         buildSeaAndCoastCaches();
         buildRiverWaterCache();
         buildLowSprites();
         buildSeaShaders();
+        buildMidMap();
     }
 
     private static boolean isSeaCell(byte t) { return World.isOceanTerrain(t); }
@@ -1260,7 +1255,7 @@ public class GameView extends View {
             }
         }
         // 第二遍：平滑海岸线 + 平滑河道（真实弯曲河道、沙滩/泥岸与浅色岸边）
-        if (needField && landField != null) smoothTerrain(bmp, pxSize, c0, r0, tiles, tp);
+        if (needField && landField != null) smoothTerrainStrip(bmp, pxSize, c0, r0, tiles, tiles, tp, 0);
         // 第三遍：土路/桥盖在最上面
         if (game != null) {
             for (int dr = 0; dr < tiles; dr++) {
@@ -1321,13 +1316,15 @@ public class GameView extends View {
                 | (clampInt((int) r, 0, 255) << 16) | (clampInt((int) g, 0, 255) << 8) | clampInt((int) b, 0, 255);
     }
 
-    /** 用平滑陆地场/河道场把海岸线和河道变成自然曲线：沙滩过渡、岸边浪花、弯曲河道与河岸。 */
-    private void smoothTerrain(Bitmap bmp, int pxSize, int c0, int r0, int tiles, int tp) {
-        int[] px = new int[pxSize * pxSize];
-        bmp.getPixels(px, 0, pxSize, 0, 0, pxSize, pxSize);
+    /** 用平滑陆地场/河道场把海岸线和河道变成自然曲线：沙滩过渡、岸边浪花、弯曲河道与河岸。
+     *  pxW 为缓冲区整行宽，cols/rows 为本带覆盖的瓦片数，topPx 为写入位图的像素 Y 偏移。 */
+    private void smoothTerrainStrip(Bitmap bmp, int pxW, int c0, int r0, int cols, int rows, int tp, int topPx) {
+        int pxH = rows * tp;
+        int[] px = new int[pxW * pxH];
+        bmp.getPixels(px, 0, pxW, 0, topPx, pxW, pxH);
         final float BANK_MARGIN = 0.20f; // 泥岸宽度（格）
-        for (int dr = 0; dr < tiles; dr++) {
-            for (int dc = 0; dc < tiles; dc++) {
+        for (int dr = 0; dr < rows; dr++) {
+            for (int dc = 0; dc < cols; dc++) {
                 int c = c0 + dc, r = r0 + dr;
                 if (c < 0 || r < 0 || c >= world.cols || r >= world.rows) continue;
                 boolean sea = isSeaCell(world.terrainCell(c, r));
@@ -1346,7 +1343,7 @@ public class GameView extends View {
                 for (int yy = 0; yy < tp; yy++) {
                     float v = r + (yy + 0.5f) / tp;
                     float fy = v * FIELD_STEP;
-                    int rowBase = (baseY + yy) * pxSize + baseX;
+                    int rowBase = (baseY + yy) * pxW + baseX;
                     for (int xx = 0; xx < tp; xx++) {
                         float u = c + (xx + 0.5f) / tp;
                         float fx = u * FIELD_STEP;
@@ -1406,15 +1403,39 @@ public class GameView extends View {
                 }
             }
         }
-        bmp.setPixels(px, 0, pxSize, 0, 0, pxSize, pxSize);
+        bmp.setPixels(px, 0, pxW, 0, topPx, pxW, pxH);
+    }
+
+    /** 一次性把整张地图渲染成 12px/格的透明海面陆地层，中等缩放时直接整图缩放绘制。 */
+    private void buildMidMap() {
+        if (world == null) return;
+        int cols = world.cols, rows = world.rows;
+        int w = cols * LOW_TILE_PX, h = rows * LOW_TILE_PX;
+        midMapBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(midMapBmp);
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                byte t = world.terrainCell(c, r);
+                if (isSeaCell(t)) continue;
+                int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
+                String name;
+                if (t == World.RIVER) name = riverGroundName(c, r);
+                else if (t == World.ROCK) {
+                    if (world.hasMountainRanges()) name = rockGroundName(c, r);
+                    else name = rockAutotileName(c, r, (int) (hash01(c * 13 + 7, r * 17 + 3) * 100f));
+                } else name = tileName(t, v);
+                drawTile(canvas, name, c * LOW_TILE_PX, r * LOW_TILE_PX, LOW_TILE_PX, true);
+            }
+        }
+        int STRIP = 32;
+        for (int r0 = 0; r0 < rows; r0 += STRIP) {
+            int stripRows = Math.min(STRIP, rows - r0);
+            smoothTerrainStrip(midMapBmp, w, 0, r0, cols, stripRows, LOW_TILE_PX, r0 * LOW_TILE_PX);
+        }
     }
 
     private Bitmap chunkBitmap(int cx, int cy) {
         return buildChunkBitmap(cx, cy, CHUNK_TILES, BG_TILE_PX, false, chunkCache);
-    }
-
-    private Bitmap lowChunkBitmap(int cx, int cy) {
-        return buildChunkBitmap(cx, cy, LOW_CHUNK_TILES, LOW_TILE_PX, true, lowChunkCache);
     }
 
     private void paintRoadTile(int c, int r) {
@@ -1443,8 +1464,6 @@ public class GameView extends View {
                 drawTile(canvas, name, lx, ly, BG_TILE_PX, false);
             }
         }
-        // 低精度分块缓存过期，下次进入该区域重建
-        lowChunkCache.remove(chunkKey(c / LOW_CHUNK_TILES, r / LOW_CHUNK_TILES));
     }
 
     private void drainRoadEvents() {
@@ -1618,38 +1637,35 @@ public class GameView extends View {
         c.clipRect(0, 0, viewW, viewH);
         float tilePx = ppu * World.TILE;
         boolean overview = tilePx < FAR_TILE_PX;
-        boolean lowLod = !overview && tilePx < DETAIL_MIN_TILE_PX;
-        if (lowLod != usingLowLod) {
-            if (lowLod) chunkCache.clear(); else lowChunkCache.clear();
-            usingLowLod = lowLod;
-        }
+        boolean mid = !overview && tilePx < DETAIL_MIN_TILE_PX;
         if (overview) {
             drawOverview(c);
         } else {
             drawSeaBase(c);
             drawAnimatedWater(c);
-            int tiles = lowLod ? LOW_CHUNK_TILES : CHUNK_TILES;
-            int tp = lowLod ? LOW_TILE_PX : BG_TILE_PX;
-            float bgPxPerWorld = (float) tp / World.TILE;
-            float bgScale = ppu / bgPxPerWorld;
-            c.save();
-            c.translate(viewW * 0.5f - camX * ppu, viewH * 0.5f - camY * ppu);
-            c.scale(bgScale, bgScale);
-            float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
-            float chunkWorld = tiles * World.TILE;
-            int cc0 = Math.max(0, (int) Math.floor((camX - halfW) / chunkWorld));
-            int cc1 = Math.min((world.cols - 1) / tiles, (int) Math.floor((camX + halfW) / chunkWorld));
-            int cr0 = Math.max(0, (int) Math.floor((camY - halfH) / chunkWorld));
-            int cr1 = Math.min((world.rows - 1) / tiles, (int) Math.floor((camY + halfH) / chunkWorld));
-            Paint cp = (lowLod || tilePx < 40f) ? chunkFilterPaint : pix;
-            for (int cy = cr0; cy <= cr1; cy++) {
-                for (int cx = cc0; cx <= cc1; cx++) {
-                    Bitmap bmp = lowLod ? lowChunkBitmap(cx, cy) : chunkBitmap(cx, cy);
-                    if (bmp == null || bmp == emptyChunk) continue;
-                    c.drawBitmap(bmp, cx * tiles * tp, cy * tiles * tp, cp);
+            if (mid) {
+                drawMidMap(c);
+            } else {
+                float bgPxPerWorld = (float) BG_TILE_PX / World.TILE;
+                float bgScale = ppu / bgPxPerWorld;
+                c.save();
+                c.translate(viewW * 0.5f - camX * ppu, viewH * 0.5f - camY * ppu);
+                c.scale(bgScale, bgScale);
+                float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
+                float chunkWorld = CHUNK_TILES * World.TILE;
+                int cc0 = Math.max(0, (int) Math.floor((camX - halfW) / chunkWorld));
+                int cc1 = Math.min((world.cols - 1) / CHUNK_TILES, (int) Math.floor((camX + halfW) / chunkWorld));
+                int cr0 = Math.max(0, (int) Math.floor((camY - halfH) / chunkWorld));
+                int cr1 = Math.min((world.rows - 1) / CHUNK_TILES, (int) Math.floor((camY + halfH) / chunkWorld));
+                for (int cy = cr0; cy <= cr1; cy++) {
+                    for (int cx = cc0; cx <= cc1; cx++) {
+                        Bitmap bmp = chunkBitmap(cx, cy);
+                        if (bmp == null || bmp == emptyChunk) continue;
+                        c.drawBitmap(bmp, cx * CHUNK_TILES * BG_TILE_PX, cy * CHUNK_TILES * BG_TILE_PX, chunkFilterPaint);
+                    }
                 }
+                c.restore();
             }
-            c.restore();
             drawRiverFlow(c, tilePx);
         }
         drawMountainRanges(c);
@@ -1676,6 +1692,19 @@ public class GameView extends View {
         c.scale(bgScale, bgScale);
         dstRect.set(0f, 0f, worldW * bgPxPerWorld, worldH * bgPxPerWorld);
         c.drawBitmap(overviewBmp, null, dstRect, filteredPix);
+        c.restore();
+    }
+
+    /** 中等缩放：整图预渲染 12px/格陆地层（透明海面），一次整图缩放绘制，缩放过程不重建分块。 */
+    private void drawMidMap(Canvas c) {
+        if (midMapBmp == null) return;
+        float bgPxPerWorld = (float) LOW_TILE_PX / World.TILE;
+        float bgScale = ppu / bgPxPerWorld;
+        c.save();
+        c.translate(viewW * 0.5f - camX * ppu, viewH * 0.5f - camY * ppu);
+        c.scale(bgScale, bgScale);
+        dstRect.set(0f, 0f, worldW * bgPxPerWorld, worldH * bgPxPerWorld);
+        c.drawBitmap(midMapBmp, null, dstRect, filteredPix);
         c.restore();
     }
 
@@ -1783,7 +1812,7 @@ public class GameView extends View {
 
     /** 河流动画：从 4x2 帧的 384px 流纹大图按格裁取，并按下游方向旋转，细密流纹顺着河道流动。 */
     private void drawRiverFlow(Canvas c, float tilePx) {
-        if (tilePx < 8f) return;
+        if (tilePx < DETAIL_MIN_TILE_PX) return;
         Bitmap sheet = sprites.get("riverflow");
         if (sheet == null) return;
         int frame = ((int) (timeSec * 7f)) & 7;

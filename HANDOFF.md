@@ -14,7 +14,12 @@
 - 打包：`bash build.sh <versionName> <versionCode>` → `dist/ZombiesAndEmpire-<ver>.apk`（会改写 AndroidManifest 的版本号）。
 - 发布：`bash publish.sh <versionName> <versionCode> "更新说明"` → 自动打包并创建 GitHub Release、上传 APK。
 - 安装包同时复制到手机：`/sdcard/Download/僵尸与帝国-v<ver>.apk` 和 `/sdcard/Download/DSH-Go/僵尸与帝国-v<ver>.apk`（用户直接点开安装）。
-- 最新已发布：**v0.12.0 / versionCode 18**（真实海面波浪着色器、水循环河流与湖泊、整张图一条连绵大山脉+精细碰撞、低精度分块 LOD 延后、羽化山体）。测试 228 项全过。
+- 最新已发布：**v0.12.1 / versionCode 19**（修复缩放卡顿：中等缩放改为预渲染整图陆地层常驻内存，取消分块缓存切换时的清空重建）。测试 228 项全过。
+
+## v0.12.1 已实现（修复缩放卡顿）
+- **问题**：v0.12.0 缩放时 `drawMap` 在 `usingLowLod` 切换时整批 `chunkCache.clear()/lowChunkCache.clear()`，跨 6px/20px 阈值每次都要重建全部可见分块，导致「每次缩放都卡一下」。
+- **改法（增加基础内存，不做逐帧重算）**：删掉 `lowChunkCache`/`usingLowLod`/`lowChunkBitmap`；新增 `buildMidMap()` 在 `buildWorldCaches()` 里把整张地图一次性预渲染成 `midMapBmp`（12px/格，ARGB_8888，海面透明，约 37MB），中等缩放（6px ≤ 每格 < 20px）直接整图缩放绘制一次；远景仍用 8px 概览；近景（每格 ≥20px）仍用 48px 分块（LRU 提高到 256，且不再被清空）。`smoothTerrain` 泛化为 `smoothTerrainStrip`（按 32 行一条带烘焙海岸/河道，控制峰值内存），供 48px 分块与整图陆地层共用。河流动画 `drawRiverFlow` 仅在近景（每格 ≥20px）逐格绘制，中景用烘焙好的河水底纹。
+- 测试 228 项全过；APK 约 6.6MB（素材未变，逻辑更省每帧重建）。
 
 ## v0.12.0 已实现（真实海/河/山素材与画面）
 - **海面**：删除旧 water8 重复水块。`tools/nature/sea.py` 生成 8 帧 640×640 无缝透明波浪大图 `sea_wave_0..7`；GameView 用 4px/格 水深/海岸底色图（`seaBaseBmp`，浅水青绿→深海蓝平滑渐变）打底，再用双层 `BitmapShader`（不同缩放/旋转/流向/帧偏移）叠加波浪、波光与浪峰；整屏仅 2 次着色器绘制，不再逐格贴水。
@@ -167,6 +172,7 @@ java -cp tests/out com.zqy.zombieempire.GameTest
 - **v0.10.0**：动态海面 8 帧无缝水波（2×2 合并+象限裁剪）、远景 LOD 干净色块概览并隐藏细小物件、山体改为 48px 自动拼块与碰撞格一致、人物身体半径碰撞+卡山自动推出、村民发现僵尸跑去向士兵/兵营报信并触发士兵查看（不再原地抽搐）；测试 227 项全过，APK 约 1.3MB
 - **v0.11.0**：384px 大范围动态海面与河流独立流纹；LOD 延后；山体柱顶不规则山峰+斜坡边；草地去掉树叶纹；村民/士兵 BFS 绕障寻路；村民到达守卫后才报警；士兵目标不抽搐；村民分离与目标占用；测试 228 项全过
 - **v0.12.0**：真实海面（640px 8 帧双层波浪着色器+平滑水深渐变+岸边浪花）、水循环河流与湖泊（高程 Priority-Flood 汇水、树枝状水系、平滑距离场连续弯曲河道、上游细下游宽、流纹沿流向、入海无河岸残留）、整图一条连绵大山脉（512×384 高清山体素材链+羽化边缘+山脚松林+8 子格/格精细碰撞）、低精度分块 LOD 延后到每格 6px 才概览；测试 228 项全过
+- **v0.12.1**：修复缩放卡顿（中等缩放改为预渲染整图陆地层常驻内存，取消分块缓存切换时的清空重建，`smoothTerrainStrip` 分带烘焙、LRU 256、河流动画只在近景逐格绘制）；测试 228 项全过
 
 ## 新会话快速开场建议
-直接说：“继续做《僵尸与帝国》，先读 `/root/workspace/zombies-empire/HANDOFF.md`，项目在 `/root/workspace/zombies-empire`，token/签名路径见文档。当前 v0.12.0 已发布，下一步按我新需求改。自动模拟/平衡优化是给你的开发规则，不是游戏功能。”
+直接说：“继续做《僵尸与帝国》，先读 `/root/workspace/zombies-empire/HANDOFF.md`，项目在 `/root/workspace/zombies-empire`，token/签名路径见文档。当前 v0.12.1 已发布，下一步按我新需求改。自动模拟/平衡优化是给你的开发规则，不是游戏功能。”
