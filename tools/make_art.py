@@ -2361,14 +2361,18 @@ def make_hd_tile(kind, seed, S=48):
         for _ in range(4):
             _wrap_dot(d, S, rng.randrange(S), rng.randrange(S), rng.randint(2, 4), (64, 108, 48, 200))
     elif kind == "forest":
-        for _ in range(80):
+        # 林下地面：深绿草地 + 草叶，少量落叶，不再满屏叶片图案
+        for _ in range(120):
+            x, y = rng.randrange(S), rng.randrange(S)
+            col = rng.choice([(38, 74, 34, 255), (50, 88, 40, 255), (68, 106, 48, 255)])
+            _wrap_line(d, S, x, y, x + rng.randint(-1, 1), y - rng.randint(2, 5), col)
+        for _ in range(10):
             cx, cy = rng.randrange(S), rng.randrange(S)
-            col = rng.choice([(40, 78, 36, 255), (62, 106, 44, 255), (84, 128, 58, 255), (30, 60, 30, 255)])
-            _wrap_dot(d, S, cx, cy, rng.randint(2, 5), col)
+            _wrap_dot(d, S, cx, cy, rng.randint(2, 4), (46, 82, 38, 170))
         for _ in range(8):
-            x = rng.randrange(S)
-            y = rng.randrange(S)
-            _wrap_line(d, S, x, y, x, y + rng.randint(4, 8), (58, 42, 28, 255), 2)
+            x, y = rng.randrange(S), rng.randrange(S)
+            col = rng.choice([(84, 112, 52, 255), (104, 90, 50, 255), (72, 100, 46, 255)])
+            _wrap_line(d, S, x, y, x + rng.randint(1, 3), y + rng.randint(0, 2), col)
     elif kind in ("beach",):
         for _ in range(26):
             _wrap_line(d, S, rng.randrange(S), rng.randrange(S), rng.randrange(S), rng.randrange(S), (188, 166, 116, 120))
@@ -2867,42 +2871,46 @@ def make_start_bg(made, W=1600, H=900):
 
 
 def make_water_frame(kind, variant, frame, S):
-    """可平铺的动画水面帧（48/96px），4 帧循环，用周期波函数保证无缝。"""
+    """可平铺的动画水面帧（384px 大图，8 帧循环），周期波函数保证无缝。
+    river 用细密横向流纹，和海洋的起伏波浪明显区分。"""
     pal = {
         "deep": ((16, 40, 68), (26, 60, 92), (46, 88, 122), (120, 172, 196)),
         "ocean": ((28, 72, 106), (42, 96, 132), (66, 124, 158), (150, 200, 214)),
         "shallow": ((50, 128, 146), (70, 156, 172), (104, 192, 204), (198, 236, 240)),
-        "river": ((54, 130, 154), (74, 162, 186), (118, 200, 214), (206, 242, 246)),
+        "river": ((52, 126, 150), (74, 162, 186), (130, 208, 218), (224, 248, 248)),
     }
     dark, mid, light, foam = pal[kind]
-    rng = random.Random(hash((kind, variant)) & 0xffff)
+    rng = random.Random({"deep": 11, "ocean": 23, "shallow": 37, "river": 53}[kind] + variant * 7 + frame * 131)
     img = Image.new("RGBA", (S, S), (mid[0], mid[1], mid[2], 255))
     px = img.load()
     ph = frame * (2.0 * math.pi / 8.0)
-    # 每个 variant 不同的波向/频率
-    f1 = 2 + variant; f2 = 3 + variant * 2
     for y in range(S):
         v = y / float(S)
         for x in range(S):
             u = x / float(S)
-            w = (math.sin(2 * math.pi * (v * f1 + u * 1.0) + ph) * 0.55
-                 + math.sin(2 * math.pi * (v * f2 - u * 2.0) + ph * 1.7 + variant) * 0.30
-                 + math.sin(2 * math.pi * (u * 3.0 + v * 1.0) + ph * 0.7) * 0.15)
-            t = max(0.0, min(1.0, 0.5 + 0.5 * w))
-            if t < 0.35:
-                col = _mixc(dark, mid, t / 0.35)
-            elif t < 0.75:
-                col = _mixc(mid, light, (t - 0.35) / 0.40)
+            if kind == "river":
+                # 横向细密流纹（沿 x 方向流动），像溪流/河
+                w = (math.sin(2 * math.pi * (v * 12 + u * 1) + ph) * 0.55
+                     + math.sin(2 * math.pi * (v * 19 - u * 2) + ph * 1.6) * 0.25
+                     + math.sin(2 * math.pi * (u * 3) + ph * 0.8) * 0.20)
             else:
-                col = (int(light[0] + (foam[0] - light[0]) * (t - 0.75) / 0.25),
-                       int(light[1] + (foam[1] - light[1]) * (t - 0.75) / 0.25),
-                       int(light[2] + (foam[2] - light[2]) * (t - 0.75) / 0.25), 255)
-            # 细小泡沫只出现在波峰
-            if w > 0.62 and rng.random() < 0.035:
+                # 数层不同尺度的海浪，波长比旧版更大、更自然
+                w = (math.sin(2 * math.pi * (v * 6 + u * 2) + ph) * 0.45
+                     + math.sin(2 * math.pi * (v * 10 - u * 3) + ph * 1.6 + variant) * 0.25
+                     + math.sin(2 * math.pi * (u * 4 + v * 2) + ph * 0.8) * 0.18
+                     + math.sin(2 * math.pi * (v * 15 + u * 5) + ph * 2.1) * 0.12)
+            t = max(0.0, min(1.0, 0.5 + 0.5 * w))
+            if t < 0.36:
+                col = _mixc(dark, mid, t / 0.36)
+            elif t < 0.72:
+                col = _mixc(mid, light, (t - 0.36) / 0.36)
+            elif t < 0.88:
+                col = _mixc(light, foam, (t - 0.72) / 0.16 * 0.55)
+            else:
+                col = _mixc(light, foam, min(1.0, (t - 0.72) / 0.28))
+            # 很轻的泡沫点，只落在波峰
+            if w > 0.74 and rng.random() < 0.004:
                 col = (foam[0], foam[1], foam[2], 255)
-            # 轻微波纹暗线
-            if 0 < y < S - 1 and (x + y) % 17 == 0 and w < 0.15:
-                col = _mixc(col, dark, 0.35)
             px[x, y] = col
     return img
 
@@ -2939,6 +2947,16 @@ def make_mountain_tile(mask, variant, seed):
                     y = min(y, S - ph * ((1.0 - d) ** 0.95))
             y += (rng.random() - 0.5) * 2.2
             tops.append(int(round(max(1.0, min(40.0, y)))))
+    # 外侧边缘切出斜坡透明角，避免山体变成竖直方块墙
+    if not left:
+        for x in range(0, 18):
+            wedge = int(S * (0.70 - 0.34 * (x / 18.0)))
+            if tops[x] < wedge: tops[x] = wedge
+    if not right:
+        for d in range(0, 18):
+            x = S - 1 - d
+            wedge = int(S * (0.70 - 0.34 * (d / 18.0)))
+            if tops[x] < wedge: tops[x] = wedge
     for x in range(S):
         top = tops[x]
         if top >= S:
@@ -3600,7 +3618,7 @@ def main():
             put_img("mnt_%d_%d" % (mask, v), make_mountain_tile(mask, v, 5000 + mask * 17 + v))
     for kind in ("deep", "ocean", "shallow", "river"):
         for fr in range(8):
-            put_img("water2_%s_0_%d" % (kind, fr), make_water_frame(kind, 0, fr, 96))
+            put_img("water8_%s_0_%d" % (kind, fr), make_water_frame(kind, 0, fr, 384))
     for i in range(6):
         put_img("mountain_massif_%d" % i, make_mountain_massif(1300 + i))
     for i in range(4):

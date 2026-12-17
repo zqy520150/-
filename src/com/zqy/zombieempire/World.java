@@ -40,6 +40,8 @@ public class World implements Serializable {
 
     public final long seed;
     private int riverCount = 0;
+    /** 山体轮廓是否已经做过自然峰形整理（旧存档读取时会补做一次） */
+    private boolean mountainsShaped = false;
 
     public World(long seed) {
         this.seed = seed;
@@ -64,6 +66,10 @@ public class World implements Serializable {
 
     /** 内部生成用：不改动 public setTerrainCell 语义 */
     private void terrainCellSet(int c, int r, byte t) {
+        if (inBounds(c, r)) terrain[r * COLS + c] = t;
+    }
+
+    private void terrainSetRaw(int c, int r, byte t) {
         if (inBounds(c, r)) terrain[r * COLS + c] = t;
     }
 
@@ -315,7 +321,44 @@ public class World implements Serializable {
         generateRivers(rng);
         placeColonySites(rng);
         placePortals(rng);
+        shapeMountainsIfNeeded();
     }
+
+    /**
+     * 把原本平顶/方块状的山岩上缘改成不规则山峰：每个岩石柱顶向上自然隆起 0~3 格。
+     * 新增格同样是不可通行的 ROCK，所以贴图与碰撞范围始终一致；避开殖民点和墓地。
+     */
+    public void shapeMountainsIfNeeded() {
+        if (mountainsShaped) return;
+        mountainsShaped = true;
+        for (int c = 2; c < COLS - 2; c++) {
+            for (int r = 2; r < ROWS - 2; r++) {
+                if (terrainCell(c, r) != ROCK) continue;
+                if (terrainCell(c, r - 1) == ROCK) continue; // 只处理每列岩石段的顶部
+                float n = fbm(c * 0.38f + 11f, r * 0.38f + 7f, 2, seed + 611);
+                int ext = (int) Math.round((n - 0.36f) * 5.2f);
+                if (ext <= 0) continue;
+                if (ext > 3) ext = 3;
+                for (int k = 1; k <= ext; k++) {
+                    int rr = r - k;
+                    if (rr < 2) break;
+                    byte t = terrainCell(c, rr);
+                    if (t != GRASS && t != FOREST && t != BEACH) break;
+                    float wx = (c + 0.5f) * TILE, wy = (rr + 0.5f) * TILE;
+                    boolean near = false;
+                    for (int ci = 0; ci < CONTINENTS; ci++) {
+                        if (dist(wx, wy, siteX[ci], siteY[ci]) < TILE * 7f) { near = true; break; }
+                    }
+                    for (int pi = 0; pi < portalCount && !near; pi++) {
+                        if (dist(wx, wy, portalX[pi], portalY[pi]) < TILE * 3f) { near = true; break; }
+                    }
+                    if (near) break;
+                    terrainSetRaw(c, rr, ROCK);
+                }
+            }
+        }
+    }
+
 
     private void collectLandCells() {
         for (int i = 0; i < CONTINENTS; i++) landCells[i] = new ArrayList<int[]>();
@@ -572,10 +615,6 @@ public class World implements Serializable {
         }
     }
 
-    private static float dist(float x1, float y1, float x2, float y2) {
-        float dx = x2 - x1, dy = y2 - y1;
-        return (float) Math.sqrt(dx * dx + dy * dy);
-    }
 
     /** 调试 / 小地图用：地形颜色 */
     public static int terrainColor(byte t) {
@@ -591,5 +630,10 @@ public class World implements Serializable {
             case GRAVE: return 0xFF3A342C;
             default: return 0xFF9A7B50;
         }
+    }
+
+    private static float dist(float x1, float y1, float x2, float y2) {
+        float dx = x2 - x1, dy = y2 - y1;
+        return (float) Math.sqrt(dx * dx + dy * dy);
     }
 }

@@ -1,6 +1,7 @@
 package com.zqy.zombieempire;
 
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Random;
 import java.io.Serializable;
 
@@ -223,8 +224,13 @@ public class Game implements Serializable {
         // 士兵巡逻
         public float patrolTimer, patrolX, patrolY;
         // 遇袭报警：村民跑去向守卫/兵营报信
-        public boolean reporting;
+        public boolean reporting, reported;
         public float alertTimer, guardX, guardY, guardTimer;
+        public float dangerX, dangerY;
+        // 报警逃命寻路（BFS 路径点）
+        public ArrayList<float[]> path;
+        public int pathIdx;
+        public float pathTimer, pathGoalX, pathGoalY;
     }
 
     /** 野果丛：村民采浆果获取食物，过一会儿会重新结果 */
@@ -396,6 +402,7 @@ public class Game implements Serializable {
         this.worldW = world.width;
         this.worldH = world.height;
         this.rng = new Random(seed);
+        world.shapeMountainsIfNeeded();
         reset();
     }
 
@@ -2230,6 +2237,7 @@ public class Game implements Serializable {
         updateRoads(dt);
         updateShips(dt);
         updateHumans(dt);
+        separateHumans();
         updateTrees(dt);
         updateBerries(dt);
         updateAnimals(dt);
@@ -2449,6 +2457,33 @@ public class Game implements Serializable {
         }
     }
 
+    /** 村民之间保持身体间距，不再叠在一起同步砍树/采果 */
+    private void separateHumans() {
+        int n = humans.size();
+        for (int i = 0; i < n; i++) {
+            Human a = humans.get(i);
+            if (!a.alive) continue;
+            for (int j = i + 1; j < n; j++) {
+                Human b = humans.get(j);
+                if (!b.alive || a.continent != b.continent) continue;
+                float dx = b.x - a.x, dy = b.y - a.y;
+                float min = (a.radius + b.radius) * 0.95f;
+                float d2 = dx * dx + dy * dy;
+                if (d2 >= min * min) continue;
+                float d = (float) Math.sqrt(d2);
+                if (d < 0.01f) { dx = 1f; dy = 0f; d = 1f; }
+                float push = (min - d) * 0.5f;
+                dx /= d; dy /= d;
+                float ax = clamp(a.x - dx * push, 6f, worldW - 6f);
+                float ay = clamp(a.y - dy * push, 6f, worldH - 6f);
+                float bx = clamp(b.x + dx * push, 6f, worldW - 6f);
+                float by = clamp(b.y + dy * push, 6f, worldH - 6f);
+                if (canStand(ax, ay, a.radius * 0.4f)) { a.x = ax; a.y = ay; }
+                if (canStand(bx, by, b.radius * 0.4f)) { b.x = bx; b.y = by; }
+            }
+        }
+    }
+
     /** 带地形阻挡的移动：全方向走不通时尝试沿 x / y 滑动。返回是否移动。 */
     private boolean moveHuman(Human h, float dx, float dy) {
         float r = h.radius * 0.55f;
@@ -2497,6 +2532,116 @@ public class Game implements Serializable {
         return moveHuman(h, dx / d * step * 0.5f, dy / d * step * 0.5f);
     }
 
+    private boolean clearLine(float x0, float y0, float x1, float y1, float r) {
+        float dx = x1 - x0, dy = y1 - y0;
+        float d = (float) Math.sqrt(dx * dx + dy * dy);
+        int steps = Math.max(1, (int) (d / 7f));
+        for (int i = 1; i <= steps; i++) {
+            float t = i / (float) steps;
+            if (!canStand(x0 + dx * t, y0 + dy * t, r)) return false;
+        }
+        return true;
+    }
+
+    /** 网格 BFS 寻路：给报警的村民/士兵绕过山体和水域，返回格子中心路径点 */
+    private ArrayList<float[]> findPath(float sx, float sy, float gx, float gy, float r) {
+        ArrayList<float[]> path = new ArrayList<float[]>();
+        int cols = world.cols, rows = world.rows;
+        int sc = Math.max(0, Math.min(cols - 1, (int) (sx / World.TILE)));
+        int sr = Math.max(0, Math.min(rows - 1, (int) (sy / World.TILE)));
+        float[] goal = standPointNear(gx, gy, r);
+        int gc = Math.max(0, Math.min(cols - 1, (int) (goal[0] / World.TILE)));
+        int gr = Math.max(0, Math.min(rows - 1, (int) (goal[1] / World.TILE)));
+        int start = sr * cols + sc, target = gr * cols + gc;
+        if (start == target) {
+            path.add(new float[]{goal[0], goal[1]});
+            return path;
+        }
+        boolean[] seen = new boolean[cols * rows];
+        int[] prev = new int[cols * rows];
+        java.util.Arrays.fill(prev, -1);
+        ArrayDeque<Integer> q = new ArrayDeque<Integer>();
+        q.add(start); seen[start] = true;
+        int visited = 0;
+        int[] dc = {1, -1, 0, 0}, dr = {0, 0, 1, -1};
+        boolean found = false;
+        while (!q.isEmpty() && visited++ < 30000) {
+            int cur = q.poll();
+            if (cur == target) { found = true; break; }
+            int cc = cur % cols, cr = cur / cols;
+            for (int k = 0; k < 4; k++) {
+                int nc = cc + dc[k], nr = cr + dr[k];
+                if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+                int ni = nr * cols + nc;
+                if (seen[ni]) continue;
+                if (ni != target) {
+                    float wx = (nc + 0.5f) * World.TILE, wy = (nr + 0.5f) * World.TILE;
+                    if (!canStand(wx, wy, r)) continue;
+                }
+                seen[ni] = true;
+                prev[ni] = cur;
+                q.add(ni);
+            }
+        }
+        if (!found) return path;
+        ArrayList<int[]> cells = new ArrayList<int[]>();
+        int cur = target;
+        while (cur >= 0) {
+            cells.add(new int[]{cur % cols, cur / cols});
+            if (cur == start) break;
+            cur = prev[cur];
+        }
+        // 反转并从起点之后开始
+        for (int i = cells.size() - 2; i >= 0; i--) {
+            int[] cell = cells.get(i);
+            path.add(new float[]{(cell[0] + 0.5f) * World.TILE, (cell[1] + 0.5f) * World.TILE});
+        }
+        if (!path.isEmpty()) path.set(path.size() - 1, new float[]{goal[0], goal[1]});
+        return path;
+    }
+
+    /** 直线可走就直接走，被山/水挡住则按 BFS 路径绕行；方向稳定不抽搐 */
+    private boolean moveHumanToward(Human h, float tx, float ty, float step, float dt) {
+        float dx = tx - h.x, dy = ty - h.y;
+        float d = (float) Math.sqrt(dx * dx + dy * dy);
+        if (d < 0.001f) return false;
+        float r = h.radius * 0.55f;
+        if (clearLine(h.x, h.y, tx, ty, r)) {
+            if (dx > 0.5f) h.facing = 1f; else if (dx < -0.5f) h.facing = -1f;
+            return moveHuman(h, dx / d * Math.min(step, d), dy / d * Math.min(step, d));
+        }
+        if (h.path == null || h.path.isEmpty() || h.pathTimer <= 0f
+                || dist(h.pathGoalX, h.pathGoalY, tx, ty) > 28f) {
+            h.path = findPath(h.x, h.y, tx, ty, r);
+            h.pathIdx = 0;
+            h.pathTimer = 1.4f;
+            h.pathGoalX = tx; h.pathGoalY = ty;
+        } else {
+            h.pathTimer -= dt;
+        }
+        if (h.path == null || h.path.isEmpty()) {
+            return steerHuman(h, tx, ty, step);
+        }
+        while (h.pathIdx < h.path.size()) {
+            float[] wp = h.path.get(h.pathIdx);
+            if (dist(h.x, h.y, wp[0], wp[1]) > 11f) break;
+            h.pathIdx++;
+        }
+        if (h.pathIdx >= h.path.size()) {
+            h.pathTimer = 0f;
+            return steerHuman(h, tx, ty, step);
+        }
+        float[] wp = h.path.get(h.pathIdx);
+        float wx = wp[0] - h.x, wy = wp[1] - h.y;
+        float wd = (float) Math.sqrt(wx * wx + wy * wy);
+        if (wd < 0.001f) { h.pathIdx++; return true; }
+        if (wx > 0.5f) h.facing = 1f; else if (wx < -0.5f) h.facing = -1f;
+        float st = Math.min(step, wd);
+        if (moveHuman(h, wx / wd * st, wy / wd * st)) return true;
+        h.pathTimer = 0f;
+        return steerHuman(h, tx, ty, step);
+    }
+
     /** 直线路径上是否没有海水阻挡（村民/士兵没有寻路，用来过滤隔海的无效目标） */
     private boolean walkableLine(float x0, float y0, float x1, float y1) {
         float dx = x1 - x0, dy = y1 - y0;
@@ -2535,9 +2680,10 @@ public class Game implements Serializable {
         }
         if (h.retarget <= 0f) {
             h.retarget = 0.35f + rng.nextFloat() * 0.15f;
-            h.target = null;
-            h.targetNest = null;
-            if (dist(postX, postY, h.x, h.y) <= SOLDIER_LEASH + 20f) {
+            // 已有有效目标时不频繁清空重选，避免尸潮时左右抽搐
+            if (h.target == null) h.targetNest = null;
+            if (h.target == null && h.targetNest == null
+                    && dist(postX, postY, h.x, h.y) <= SOLDIER_LEASH + 20f) {
                 float bestD = Float.MAX_VALUE;
                 for (Zombie z : zombies) {
                     if (!z.alive || z.continent != h.continent) continue;
@@ -2561,7 +2707,11 @@ public class Game implements Serializable {
                 float tx = postX + dx / d * reach;
                 float ty = postY + dy / d * reach;
                 if (dist(h.x, h.y, tx, ty) > 18f) {
-                    if (steerHuman(h, tx, ty, h.speed * 0.9f * speedMul * dt)) return;
+                    if (moveHumanToward(h, tx, ty, h.speed * 0.9f * speedMul * dt, dt)) return;
+                    return;
+                } else {
+                    // 到达查看点后原地戒备，不再巡逻离开/抽搐
+                    return;
                 }
             }
         }
@@ -2597,12 +2747,7 @@ public class Game implements Serializable {
             if (d > reach) {
                 float step = Math.min(h.speed * speedMul * dt, d - reach);
                 if (d > 0.001f) {
-                    float nx = h.x + dx / d * step, ny = h.y + dy / d * step;
-                    if (dist(nx, ny, postX, postY) <= SOLDIER_LEASH) {
-                        moveHuman(h, dx / d * step, dy / d * step);
-                    } else {
-                        h.target = null;
-                    }
+                    moveHumanToward(h, z.x, z.y, step, dt);
                 }
             } else if (h.cooldown <= 0f) {
                 h.cooldown = h.attackInterval;
@@ -2693,7 +2838,7 @@ public class Game implements Serializable {
                 || h.targetAnimal.continent != h.continent)) {
             h.targetAnimal = null;
         }
-        if (h.retarget <= 0f) {
+        if (h.targetAnimal == null || h.retarget <= 0f) {
             h.retarget = 0.5f;
             Animal best = null;
             float bestD = 360f * 360f;
@@ -2758,37 +2903,52 @@ public class Game implements Serializable {
         // 遇到僵尸：不再原地左右抽搐逃跑，而是固定跑去最近的士兵/兵营/市政厅报信
         Zombie threat = nearestZombie(h.x, h.y, 120f, h.continent);
         if (threat != null) {
+            h.dangerX = threat.x;
+            h.dangerY = threat.y;
             if (!h.reporting) {
                 h.reporting = true;
+                h.reported = false;
                 h.alertTimer = 6f;
                 h.guardTimer = 0f;
+                h.path = null;
+                h.pathTimer = 0f;
                 h.jobState = 0;
                 h.targetTree = null;
                 h.targetSeed = null;
                 h.targetBerry = null;
                 h.workB = null;
-                raiseAlarm(h.x, h.y, h.continent);
             }
             h.alertTimer = Math.max(h.alertTimer, 4f);
         } else if (h.reporting) {
             h.alertTimer -= dt;
             if (h.alertTimer <= 0f) {
                 h.reporting = false;
+                h.reported = false;
                 h.jobState = 0;
+                h.path = null;
+                h.pathTimer = 0f;
             }
         }
         if (h.reporting) {
-            h.guardTimer -= dt;
-            if (h.guardTimer <= 0f) {
-                h.guardTimer = 1.2f;
-                pickGuardPoint(h);
-            }
-            float dg = dist(h.x, h.y, h.guardX, h.guardY);
-            if (dg > 26f) {
-                // 固定目标 + 带绕障移动，方向稳定，不会左右抽搐
-                steerHuman(h, h.guardX, h.guardY, h.speed * 1.05f * speedMul * dt);
-            } else if (threat != null) {
-                h.facing = threat.x < h.x ? -1f : 1f;
+            if (!h.reported) {
+                h.guardTimer -= dt;
+                if (h.guardTimer <= 0f) {
+                    h.guardTimer = 1.2f;
+                    pickGuardPoint(h);
+                }
+                float dg = dist(h.x, h.y, h.guardX, h.guardY);
+                if (dg > 26f) {
+                    // 直线被山/水挡住时用 BFS 绕行，不再卡在山脚抖
+                    moveHumanToward(h, h.guardX, h.guardY, h.speed * 1.05f * speedMul * dt, dt);
+                } else {
+                    // 只有真正跑到士兵/兵营面前才发出警报，士兵不会提前离开哨位
+                    h.reported = true;
+                    raiseAlarm(h.dangerX, h.dangerY, h.continent);
+                }
+            } else {
+                float dg = dist(h.x, h.y, h.guardX, h.guardY);
+                if (dg > 34f) moveHumanToward(h, h.guardX, h.guardY, h.speed * 0.9f * speedMul * dt, dt);
+                else if (threat != null) h.facing = threat.x < h.x ? -1f : 1f;
             }
             return;
         }
@@ -3040,11 +3200,22 @@ public class Game implements Serializable {
         h.stuckTime = 0f;
     }
 
+    /** 同一个树/种子/果丛/建筑只派一个村民，避免两人叠在一起同步劳动 */
+    private boolean isReserved(Human h, Object target) {
+        if (target == null) return false;
+        for (Human o : humans) {
+            if (o == h || !o.alive) continue;
+            if (o.targetTree == target || o.targetSeed == target || o.targetBerry == target || o.workB == target) return true;
+        }
+        return false;
+    }
+
     private Berry nearestBerry(Human h) {
         Berry best = null;
         float bestD = 540f * 540f;
         for (Berry b : berries) {
-            if (!b.alive || b.regen > 0f || b.avoidUntil > gameTime || world.continentAt(b.x, b.y) != h.continent) continue;
+            if (!b.alive || b.regen > 0f || b.avoidUntil > gameTime || world.continentAt(b.x, b.y) != h.continent
+                    || isReserved(h, b)) continue;
             if (!walkableLine(h.x, h.y, b.x, b.y)) continue;
             float dx = b.x - h.x, dy = b.y - h.y;
             float d2 = dx * dx + dy * dy;
@@ -3068,6 +3239,7 @@ public class Game implements Serializable {
         float bestD = 460f * 460f;
         for (Tree t : trees) {
             if (!t.alive || t.falling || t.grow < TREE_GROW_TIME || t.avoidUntil > gameTime
+                    || isReserved(h, t)
                     || !walkableLine(h.x, h.y, t.x, t.y)
                     || world.continentAt(t.x, t.y) != h.continent) continue;
             float dx = t.x - h.x, dy = t.y - h.y;
@@ -3079,7 +3251,8 @@ public class Game implements Serializable {
         Seed bestSeed = null;
         bestD = 190f * 190f;
         for (Seed sd : seeds) {
-            if (!sd.alive || sd.avoidUntil > gameTime || !walkableLine(h.x, h.y, sd.x, sd.y)
+            if (!sd.alive || sd.avoidUntil > gameTime || isReserved(h, sd)
+                    || !walkableLine(h.x, h.y, sd.x, sd.y)
                     || world.continentAt(sd.x, sd.y) != h.continent) continue;
             float dx = sd.x - h.x, dy = sd.y - h.y;
             float d2 = dx * dx + dy * dy;
@@ -3095,7 +3268,8 @@ public class Game implements Serializable {
         if (src != null) { h.workB = src; h.jobState = 5; return; }
         // 4) 远处种子
         for (Seed sd : seeds) {
-            if (!sd.alive || sd.avoidUntil > gameTime || !walkableLine(h.x, h.y, sd.x, sd.y)
+            if (!sd.alive || sd.avoidUntil > gameTime || isReserved(h, sd)
+                    || !walkableLine(h.x, h.y, sd.x, sd.y)
                     || world.continentAt(sd.x, sd.y) != h.continent) continue;
             float dx = sd.x - h.x, dy = sd.y - h.y;
             if (dx * dx + dy * dy < 620f * 620f) { h.targetSeed = sd; h.jobState = 3; return; }
@@ -3123,6 +3297,7 @@ public class Game implements Serializable {
             if (!b.alive || b.continent != h.continent) continue;
             if (b.avoidUntil > gameTime) continue;
             if (b.type != FARM && b.type != RANCH) continue;
+            if (isReserved(h, b)) continue;
             if (!walkableLine(h.x, h.y, b.x, b.y)) continue;
             float dx = b.x - h.x, dy = b.y - h.y;
             float d2 = dx * dx + dy * dy;

@@ -67,7 +67,7 @@ public class GameView extends View {
 
     private final LinkedHashMap<Long, Bitmap> chunkCache = new LinkedHashMap<Long, Bitmap>(64, 0.75f, true) {
         @Override protected boolean removeEldestEntry(java.util.Map.Entry<Long, Bitmap> eldest) {
-            return size() > 48;
+            return size() > 128;
         }
     };
     private Bitmap minimapBmp;
@@ -230,7 +230,7 @@ public class GameView extends View {
         ArrayList<String> out = new ArrayList<String>();
         String[] kinds = {"deep", "ocean", "shallow", "river"};
         for (String k : kinds) {
-            for (int f = 0; f < 8; f++) out.add("water2_" + k + "_0_" + f);
+            for (int f = 0; f < 8; f++) out.add("water8_" + k + "_0_" + f);
         }
         return out.toArray(new String[0]);
     }
@@ -267,12 +267,13 @@ public class GameView extends View {
     private static final int C_WOOD = 0xFFE8D3A8;
     private static final int C_FOOD = 0xFFF2B57A;
     private static final String ANNOUNCEMENT =
-            "v0.10.0 更新：\n"
-            + "1. 动态海面：8 帧无缝水波素材循环流动，深海/海洋/浅海/河流各有层次；2×2 同类型水域合并绘制，海面不再是一格一格静止噪点。\n"
-            + "2. 远景 LOD：缩小到全图时改用干净的概括色块概览，隐藏细小装饰/树/种子/动物，画面不再密密麻麻。\n"
-            + "3. 山体碰撞与贴图对齐：山改用 48px 自动拼块素材（顶边山脊、内部岩体、山脚松林），视觉严格贴合岩石格；人物带身体半径检测，卡进山体会自动被推出。\n"
-            + "4. 村民遇袭不再原地抽搐：发现僵尸后跑去最近的士兵/兵营/市政厅报信，触发士兵前往查看迎战；威胁消失后恢复干活。\n"
-            + "5. 保留上一版全部内容：聚落 AI、夜袭、维护费、危机特效与高清素材。";
+            "v0.11.0 更新：\n"
+            + "1. 海水再次升级：384px 大范围 8 帧无缝水波，海浪更大更自然；河流改用独立横向流纹，不再和海面一样像水坑。\n"
+            + "2. 远景 LOD 延后：更远缩放才切到简化概览，且提高分块缓存上限，保留更多细节。\n"
+            + "3. 山体更自然：世界生成时给岩石柱顶加不规则山脊隆起，山体拼块外侧切斜坡，不再是正方块；碰撞范围与贴图同步。\n"
+            + "4. 修复草地上的树叶纹：林下地面改成深色草地+草叶+少量落叶。\n"
+            + "5. 村民/士兵寻路：报警和追击遇山/水会 BFS 绕行；村民必须跑到士兵/兵营面前才发出警报，士兵随后才出动；士兵目标不再频繁清空重选，尸潮时不抽搐。\n"
+            + "6. 村民分离：角色之间保持间距，且同一棵树/果丛/农田只派一个村民，避免重叠和同步砍树采果。";
 
     public GameView(Context context) {
         super(context);
@@ -831,8 +832,8 @@ public class GameView extends View {
         float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
         int visibleChunksX = (int) Math.ceil((halfW * 2f) / (CHUNK_TILES * World.TILE)) + 1;
         int visibleChunksY = (int) Math.ceil((halfH * 2f) / (CHUNK_TILES * World.TILE)) + 1;
-        boolean farLod = ppu * World.TILE < 15f;
-        if ((farLod || (long) visibleChunksX * visibleChunksY > 56) && overviewBmp != null) {
+        boolean farLod = ppu * World.TILE < 9f;
+        if ((farLod || (long) visibleChunksX * visibleChunksY > 120) && overviewBmp != null) {
             // 远景 LOD：干净的概括色块概览（避免高密度瓦片/小物件造成满屏噪点）
             dstRect.set(0f, 0f, worldW * bgPxPerWorld, worldH * bgPxPerWorld);
             c.drawBitmap(overviewBmp, null, dstRect, pix);
@@ -866,7 +867,7 @@ public class GameView extends View {
         c.restore();
     }
 
-    private boolean isFarView() { return ppu * World.TILE < 15f; }
+    private boolean isFarView() { return ppu * World.TILE < 9f; }
 
     private String waterTypeName(byte t) {
         if (t == World.DEEP) return "deep";
@@ -876,7 +877,7 @@ public class GameView extends View {
         return null;
     }
 
-    /** 动态海面：8 帧无缝水波贴图；2×2 同类型水域合并绘制，混合海岸用同一大图的象限裁剪保证接缝连续 */
+    /** 动态海面：8 帧无缝大范围水波贴图；8×8 同类型水域合并绘制，混合海岸用同一大图的象限裁剪保证接缝连续 */
     private void drawAnimatedWater(Canvas c) {
         if (world == null || ppu * World.TILE < 6f) return;
         float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
@@ -885,34 +886,35 @@ public class GameView extends View {
         int r0 = Math.max(0, (int) Math.floor((camY - halfH) / World.TILE));
         int r1 = Math.min(world.rows - 1, (int) Math.floor((camY + halfH) / World.TILE));
         int frame = ((int) (timeSec * 6f)) & 7;
-        int bc0 = (c0 / 2) * 2, br0 = (r0 / 2) * 2;
-        for (int r = br0; r <= r1; r += 2) {
-            for (int col = bc0; col <= c1; col += 2) {
-                boolean uniform = false;
-                String kind = null;
-                if (col + 1 < world.cols && r + 1 < world.rows) {
-                    kind = waterTypeName(world.terrainCell(col, r));
-                    if (kind != null
-                            && kind.equals(waterTypeName(world.terrainCell(col + 1, r)))
-                            && kind.equals(waterTypeName(world.terrainCell(col, r + 1)))
-                            && kind.equals(waterTypeName(world.terrainCell(col + 1, r + 1)))) uniform = true;
+        int bc0 = (c0 / 8) * 8, br0 = (r0 / 8) * 8;
+        for (int r = br0; r <= r1; r += 8) {
+            for (int col = bc0; col <= c1; col += 8) {
+                boolean uniform = (col + 7 < world.cols && r + 7 < world.rows);
+                String kind = uniform ? waterTypeName(world.terrainCell(col, r)) : null;
+                if (kind == null) uniform = false;
+                if (uniform) {
+                    for (int rr = r; rr < r + 8 && uniform; rr++) {
+                        for (int cc = col; cc < col + 8; cc++) {
+                            if (!kind.equals(waterTypeName(world.terrainCell(cc, rr)))) { uniform = false; break; }
+                        }
+                    }
                 }
                 if (uniform) {
-                    Bitmap b = sprites.get("water2_" + kind + "_0_" + frame);
+                    Bitmap b = sprites.get("water8_" + kind + "_0_" + frame);
                     if (b != null) {
                         dstRect.set(sx(col * World.TILE), sy(r * World.TILE),
-                                sx((col + 2) * World.TILE), sy((r + 2) * World.TILE));
+                                sx((col + 8) * World.TILE), sy((r + 8) * World.TILE));
                         c.drawBitmap(b, null, dstRect, pix);
                         continue;
                     }
                 }
-                // 混合块：从同一张 96px 波形图里裁剪对应象限，保证与相邻大海块接缝一致
-                for (int dr = 0; dr < 2 && r + dr <= r1; dr++) {
-                    for (int dc = 0; dc < 2 && col + dc <= c1; dc++) {
+                // 混合块：从同一张 384px 波形图裁剪对应 48px 象限/格，保证接缝连续
+                for (int dr = 0; dr < 8 && r + dr <= r1; dr++) {
+                    for (int dc = 0; dc < 8 && col + dc <= c1; dc++) {
                         int cc = col + dc, rr = r + dr;
                         String k = waterTypeName(world.terrainCell(cc, rr));
                         if (k == null) continue;
-                        Bitmap b = sprites.get("water2_" + k + "_0_" + frame);
+                        Bitmap b = sprites.get("water8_" + k + "_0_" + frame);
                         if (b == null) continue;
                         srcRect.set(dc * 48, dr * 48, dc * 48 + 48, dr * 48 + 48);
                         dstRect.set(sx(cc * World.TILE), sy(rr * World.TILE),

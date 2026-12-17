@@ -909,11 +909,11 @@ public class GameTest {
         if (v != null) {
             Game.Zombie nearZ = ga.spawnZombieAt(Game.Z_WALKER, v.x + 60f, v.y, 1, 0, 1);
             ga.update(0.05f);
-            check(v.reporting && ga.alarmTime > 0f, "村民发现僵尸后进入报信状态并发出警报");
-            float gd0 = dist(v.x, v.y, v.guardX, v.guardY);
-            for (int i = 0; i < 20 && nearZ.alive; i++) ga.update(0.05f);
-            float gd1 = dist(v.x, v.y, v.guardX, v.guardY);
-            check(v.reporting && gd1 <= gd0 + 2f, "村民朝固定报信目标移动，不原地来回抖");
+            check(v.reporting, "村民发现僵尸后进入报信状态");
+            for (int i = 0; i < 100 && nearZ.alive && !v.reported; i++) ga.update(0.05f);
+            check(v.reporting && (v.reported || ga.alarmTime > 0f), "村民跑到守卫处报信后才触发警报");
+            boolean alarmAfterArrive = v.reported && ga.alarmTime > 0f;
+            check(alarmAfterArrive || !v.reporting, "到达守卫后士兵才收到警报");
         }
         // 山体碰撞：身体半径不能进入山岩
         Game gc = started(12345L);

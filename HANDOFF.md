@@ -14,7 +14,17 @@
 - 打包：`bash build.sh <versionName> <versionCode>` → `dist/ZombiesAndEmpire-<ver>.apk`（会改写 AndroidManifest 的版本号）。
 - 发布：`bash publish.sh <versionName> <versionCode> "更新说明"` → 自动打包并创建 GitHub Release、上传 APK。
 - 安装包同时复制到手机：`/sdcard/Download/僵尸与帝国-v<ver>.apk` 和 `/sdcard/Download/DSH-Go/僵尸与帝国-v<ver>.apk`（用户直接点开安装）。
-- 最新已发布：**v0.10.0 / versionCode 16**（动态海面 8 帧无缝水波、远景 LOD 干净概览、山体 48px 自动拼块与碰撞严格对齐、人物身体半径防卡山、村民遇袭跑去报信并触发士兵响应）。APK 约 1.3MB。
+- 最新已发布：**v0.11.0 / versionCode 17**（384px 大范围动态海面、河流独立流纹、LOD 延后、山体峰形轮廓、村民/士兵 BFS 绕障寻路、村民到达守卫后才警报、目标占用与分离防同步）。APK 约 3.9MB。
+
+## v0.11.0 已实现（寻路 / 报警时序 / LOD / 海与山）
+- **寻路**：`Game.findPath()` 网格 BFS；`clearLine()` 带身体半径检测；`moveHumanToward()` 直线可走直走、被山/水挡住按路径点绕行。村民报警逃跑、士兵查看警报/追击僵尸均使用；目标占用与行动不再抽搐。
+- **报警时序**：`Human.reporting/reported/guardX/guardY/alertTimer/dangerX/dangerY/path`；村民发现僵尸先跑去最近的士兵哨位/兵营/市政厅，**到达后才 `raiseAlarm()`**，士兵才响应；威胁消失计时结束恢复干活。`humanStatus()` 同步显示。
+- **士兵抽搐修复**：`updateSoldier()` 有有效目标时不再每 0.35s 清空重选；警报查看点到达后原地戒备不离开；使用 `moveHumanToward()` 绕障。
+- **村民不重叠/不同步**：`separateHumans()` 保持身体间距；`isReserved()` 让同一棵树/种子/果丛/农田只被一个村民选择；`updateHumans()` 每帧把卡进障碍的角色螺旋推出。
+- **动态海面升级**：384px 8 帧无缝水波 `water8_{deep,ocean,shallow,river}_0_0..7`；按 8×8 同类型水域合并绘制，混合海岸从同张大图裁剪 48px 格；river 用横向细密流纹（与海洋起伏浪明显区分）；`drawAnimatedWater()` 在近景/中景绘制，远景 LOD 跳过。
+- **LOD 延后**：`isFarView()` 阈值从 15 → 9（屏幕每格像素）；分块缩略判断 >56 → >120；`chunkCache` LRU 48 → 128，尽量保留细节，只有更远才切干净色块概览；远景隐藏小物件/粒子/飘字。
+- **山体更自然**：`World.shapeMountainsIfNeeded()` 在生成/读旧档时给每个岩石柱顶做 0~3 格不规则隆起（避开殖民点/墓地），新增格也是 ROCK，碰撞一致；`mnt_*` 自动拼块外侧切透明斜坡角；草/林地贴图分离（`tile_forest_hi` 改为深绿草地+草叶+少量落叶，不再叶片满屏）。
+- 测试 228 项全部通过。
 
 ## v0.10.0 已实现（动态海面 / LOD / 碰撞 / 报信）
 - **动态海面**：`tools/make_art.py` 生成 `water2_{deep,ocean,shallow,river}_0_0..7` 共 32 张 96px 无缝 8 帧水波素材；`GameView.drawAnimatedWater()` 按 2×2 同类型水域合并绘制，混合海岸用同一张 96px 帧的象限裁剪保证接缝连续；6fps 循环，远景跳过。静态 chunk 水底仍在，动画覆盖其上。
@@ -52,7 +62,7 @@ mkdir -p tests/out
 javac -d tests/out src/com/zqy/zombieempire/World.java src/com/zqy/zombieempire/Game.java src/com/zqy/zombieempire/VersionUtil.java tests/GameTest.java
 java -cp tests/out com.zqy.zombieempire.GameTest
 ```
-当前 **227 项全部通过**（含 30 分钟无作弊机器人自动模拟）。`tests/WorldDebug.java`、`tests/WorldRender.java` 可生成世界生成检查图（`tools/preview/world_tiles.png` 等）。
+当前 **228 项全部通过**（含 30 分钟无作弊机器人自动模拟）。`tests/WorldDebug.java`、`tests/WorldRender.java` 可生成世界生成检查图（`tools/preview/world_tiles.png` 等）。
 
 ## 架构
 - 纯 Java 引擎（不依赖 Android，便于测试）：
@@ -83,7 +93,7 @@ java -cp tests/out com.zqy.zombieempire.GameTest
 - `GameView.java`（约 1300 行）：
   - 全屏地图、无 HUD 长条大黑框。镜头：`camX/camY` 世界中心、`zoom` minZoom–2.6、`ppu = (viewW/1000)*zoom`；单指拖动平移、双指捏合缩放。**v0.7 全图缩放**：`minZoom` 按视图/世界尺寸动态算出（整张 320×200 能装下，约 0.095）；小地图下 `全` 按钮（`fullMapRect`）一键缩到 `minZoom` 并居中；`− + 城` 变 `全 − + 城`；可见分块 >56 时 `drawMap` 改用 `overviewBmp`（8px/格 整图概览 2560×1600 RGB_565 ≈8MB）避免分块缓存爆炸。
   - **开始界面 + 存档（v0.7）**：`startScreen` 默认 true；`layoutWorld()` 在无 world 时不创建世界（只设开始界面），`drawStartScreen()`（v0.8 夜空渐变/极光/星月/多层远山/海面反光/前景山坡/主城/士兵/僵尸剪影/火星/渐变按钮；无底部开发者小字）；点 `startContinueRect` → `continueGame()` 读 `files/savegame.bin`（GZIP+ObjectInputStream，`Game`/`World` 及全部嵌套实体类 `implements Serializable`）；点 `startNewRect` → `startNewWorld()` 新随机种子并立即 `saveGame()`。`saveGame()` 用 GZIP+ObjectOutputStream 写 `files/savegame.tmp` 后 rename；`step()` 每 10s 自动存、`onAppPause()/onDetachedFromWindow()` 都存；`setupGame()` 统一重置 UI、构建缓存、镜头。`GameView.onTouchEvent`/`onDraw` 在 `startScreen || game==null` 时只画/处理开始界面（更新弹窗仍可覆盖）。存档序列化往返有测试。
-  - 世界底图（v0.5 分块）：不再整张烘焙；`chunkCache`（LRU 48 块）按 **8×8 格一块**懒生成 384×384 RGB_565（`chunkBitmap(cx,cy)`，`BG_TILE_PX=48`）；生成块时用 48px 山体自动拼块 `rockAutotileBitmap()` 按岩石邻居绘制（视觉与碰撞格严格一致），`drawMap` 只画可见块；生成块时若 `game.onRoadCell` 为真直接画 dirt/bridge 瓦片（缓存淘汰后土路也不会丢）；土路事件 `drainRoadEvents()` 仍会即时 `paintRoadTile()` 改对应块。小地图 `minimapBmp` 为 320×200 ARGB（约 0.25MB），由 World.terrainColor 生成。
+  - 世界底图（v0.5 分块）：不再整张烘焙；`chunkCache`（LRU 128 块）按 **8×8 格一块**懒生成 384×384 RGB_565（`chunkBitmap(cx,cy)`，`BG_TILE_PX=48`）；生成块时用 48px 山体自动拼块 `rockAutotileBitmap()` 按岩石邻居绘制（视觉与碰撞格严格一致），`drawMap` 只画可见块；生成块时若 `game.onRoadCell` 为真直接画 dirt/bridge 瓦片（缓存淘汰后土路也不会丢）；土路事件 `drainRoadEvents()` 仍会即时 `paintRoadTile()` 改对应块。小地图 `minimapBmp` 为 320×200 ARGB（约 0.25MB），由 World.terrainColor 生成。
   - 极简 HUD：左上木材/食物胶囊 + 时代/人口 + 时钟/天气 + “当前科技进度 ▸科技树”（v0.6，`techInfoRect` 可点开科技树面板）；**v0.7 危机时在左上再显示红字“危机：名称 剩余秒 · 说明”**；顶部中间只在有事件时显示消息胶囊；右上“设置”按钮、小地图与 `全 − + 城`；右下“建造/退出”+ 左侧 **“观察”按钮**（眼睛图标），有码头时其上是“远征”按钮（单大陆无目标时不会出现）；底部中间轻量提示文字。**底部四个建造卡片已删除**（v0.4），全部建筑都在轮盘里。
   - **观察者模式（v0.8 修复）**：`observeMode`/`toggleObserve()`/`pickObserve()`/`drawObserver()`；和建造模式互斥、游戏不暂停；点击建筑/人类/僵尸选中；**点空白立即清空选中并收起面板**；仅首次进入时用 `observeHintTime=3.2s` 显示短暂教程提示，不再常驻；选中时左上浮动面板（`observePanelRect` 挡住点击）标题“观察者模式”，左侧立绘（`drawPortraitSprite()`），右侧显示物品/武器/护甲/工具/研究产出/状态。
   - **科技树面板（v0.6）**：`techOpen`，`drawTechTree()` 全屏遮罩 + 9 个节点列表（时代分组、✓已领悟/▸当前/·未解锁、领悟进度或研究点、底部说明）；暂停游戏，点关闭/点面板外关闭。
@@ -94,7 +104,7 @@ java -cp tests/out com.zqy.zombieempire.GameTest
 - 所有精灵由 `loadSprites()` 读 `assets/sprites/<name>.png`；**新增素材必须加入 `ALL_SPRITES`**（或 HUMAN_SPRITES）否则运行时拿不到位图。v0.5 新增时代士兵 `soldier_e{0..3}_v{0..3}_{a,b}`；**v0.6 新增** `soldier_e0_stone_v{0..3}_{a,b}`（初始尖锐石块）、`scholar_e{0..3}_{a,b}`（4 个时代科研人员）、`academy`/`ruin_academy`；`tile_rock_0..3` 为透明底崎岖山体贴图（`make_rock_tile(seed)`），近景山体由 `GameView.drawMountains()` 跨格程序化绘制（不规则山峰/后山/明暗坡面/雪顶/岩层裂缝/松林），ROCK 仍不可走不可建。
   - 海面波光 `drawWaterShimmer()` 固定在世界 96 单位网格上缓慢明暗（不再按秒随机跳位置）；`World` 生成时 `removeTinyIslands(24)` 清掉 <24 格碎岛，海面小岛 `continent=-1`（不再占用 3/4 越界编号）；`MainActivity` 通过反射设置 `layoutInDisplayCutoutMode`（SHORT_EDGES/ALWAYS）铺满刘海屏；`onApplyWindowInsets()` 变化只更新安全边距并重绘，**不再调用 `layoutWorld()` 重置世界**。
 - `MainActivity.java`：全屏沉浸、`setContentView(GameView)`、1.8s 后静默检查更新、onPause/onResume 通知 view；其余更新逻辑同旧版。
-- `AndroidManifest.xml`：`package="com.zqy.zombieempire"`，minSdk 23、targetSdk 30，`android:screenOrientation="landscape"`，权限 INTERNET / ACCESS_NETWORK_STATE / REQUEST_INSTALL_PACKAGES；label 僵尸与帝国；versionName 当前 `0.10.0` versionCode `16`。
+- `AndroidManifest.xml`：`package="com.zqy.zombieempire"`，minSdk 23、targetSdk 30，`android:screenOrientation="landscape"`，权限 INTERNET / ACCESS_NETWORK_STATE / REQUEST_INSTALL_PACKAGES；label 僵尸与帝国；versionName 当前 `0.11.0` versionCode `17`。
 - 素材：`tools/make_art.py`（全部手写像素矩阵/调色板生成 PNG；包含 4 套人类外观、3 套僵尸肤色变体、时代士兵/初始石片士兵/学者、动物、建筑、地形瓦片、图标等；`make_variants()` 生成 `villager_0..3_a/b`、`soldier_e{0..3}_v{0..3}_a/b`、`soldier_e0_stone_v{0..3}_a/b`）。改素材后 `python3 tools/make_art.py`。`assets/sprites/` 目前 344 张 PNG（含 48px hi 地形、64 张山体自动拼块、32 张动态海面帧、天气/危机特效、开始界面插画、按钮素材）；素材源文件约 2MB，APK 约 1.3MB。
 - 预览图在 `tools/preview/`（不是游戏运行画面，仅调试/预览）。
 
@@ -144,7 +154,7 @@ java -cp tests/out com.zqy.zombieempire.GameTest
 - **v0.7.0**：开始界面+自动存档（GZIP 序列化/继续或新世界/每10s+onPause保存）、全图缩放（动态 minZoom/`全`按钮/8px概览底图）、时代由科技带领（TECH_GRIND_STONE→BRONZE→IRON）、每时代危机（寒潮/洪水/旱灾/尸潮）、按无作弊自动模拟优化节奏（225/465/557s、9/9科技）、设置公告更新
 - **v0.8.0**：取消集结点、士兵固定守兵营/市政厅；僵尸聚落 AI 重做（等级智力、绕障/报信/组队夜袭/撤退/回防、墓地/骨塔/图腾可攻打）；观察者点空白收起面板与短教程；群山改为跨格程序化不规则山峰；种子减量+上限+过期、树 60s 长成、木材基础4/伐木场+1；定时尸潮夜袭预警、维护费（额外口粮+建筑维护+受损维修）；危机真实效果与专属视觉、没防住可拆建筑/感染但可重建；开始界面重做删底部小字；整体 UI 打磨；测试 223 项全过
 - **v0.9.0**：高清素材化（48px 地形瓦片/预渲染连绵大山/天气危机特效贴图/开始界面整幅插画/按钮素材）；移除每帧程序化山体与天气粒子循环，山体烘焙进分块缓存；山改为整座连绵大山脉素材；素材透明漏洞修复；APK 约 800KB，测试 223 项全过
-- **v0.10.0（当前）**：动态海面 8 帧无缝水波（2×2 合并+象限裁剪）、远景 LOD 干净色块概览并隐藏细小物件、山体改为 48px 自动拼块与碰撞格一致、人物身体半径碰撞+卡山自动推出、村民发现僵尸跑去向士兵/兵营报信并触发士兵查看（不再原地抽搐）；测试 227 项全过，APK 约 1.3MB
+- **v0.10.0**：动态海面 8 帧无缝水波（2×2 合并+象限裁剪）、远景 LOD 干净色块概览并隐藏细小物件、山体改为 48px 自动拼块与碰撞格一致、人物身体半径碰撞+卡山自动推出、村民发现僵尸跑去向士兵/兵营报信并触发士兵查看（不再原地抽搐）；测试 227 项全过，APK 约 1.3MB
 
 ## 新会话快速开场建议
 直接说：“继续做《僵尸与帝国》，先读 `/root/workspace/zombies-empire/HANDOFF.md`，项目在 `/root/workspace/zombies-empire`，token/签名路径见文档。当前 v0.7.0 已发布，下一步按我新需求改。自动模拟/平衡优化是给你的开发规则，不是游戏功能。”
