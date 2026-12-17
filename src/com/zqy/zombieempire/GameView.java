@@ -10,6 +10,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -93,6 +94,7 @@ public class GameView extends View {
     private final Paint whiteTreePix = new Paint();
     private final Typeface boldFace = Typeface.create(Typeface.DEFAULT_BOLD, Typeface.BOLD);
     private final RectF dstRect = new RectF();
+    private final Rect srcRect = new Rect();
     private final Path hexPath = new Path();
 
     private boolean active = false, frameScheduled = false;
@@ -209,14 +211,29 @@ public class GameView extends View {
             "tile_beach_hi_0", "tile_beach_hi_1", "tile_forest_hi_0", "tile_forest_hi_1",
             "tile_rock_hi_0", "tile_rock_hi_1", "tile_rock_hi_2", "tile_rock_hi_3",
             "tile_bridge_hi_0", "tile_bridge_hi_1",
-            "mountain_massif_0", "mountain_massif_1", "mountain_massif_2", "mountain_massif_3",
-            "mountain_massif_4", "mountain_massif_5",
-            "mountain_range_0", "mountain_range_1", "mountain_range_2", "mountain_range_3",
-            "mountain_ridge_0", "mountain_ridge_1", "mountain_ridge_2", "mountain_ridge_3",
             "fx_rain", "fx_snow", "fx_fog", "fx_wind", "fx_heat", "fx_flood", "fx_crack",
             "fx_ember", "fx_frost", "fx_horde", "ui_btn_gold", "ui_btn_dark", "start_bg"};
 
     private static final String[] HUMAN_SPRITES = buildHumanSpriteNames();
+    private static final String[] MOUNTAIN_HI_SPRITES = buildMountainSpriteNames();
+    private static final String[] WATER_ANIM_SPRITES = buildWaterSpriteNames();
+
+    private static String[] buildMountainSpriteNames() {
+        ArrayList<String> out = new ArrayList<String>();
+        for (int mask = 0; mask < 16; mask++) {
+            for (int v = 0; v < 4; v++) out.add("mnt_" + mask + "_" + v);
+        }
+        return out.toArray(new String[0]);
+    }
+
+    private static String[] buildWaterSpriteNames() {
+        ArrayList<String> out = new ArrayList<String>();
+        String[] kinds = {"deep", "ocean", "shallow", "river"};
+        for (String k : kinds) {
+            for (int f = 0; f < 8; f++) out.add("water2_" + k + "_0_" + f);
+        }
+        return out.toArray(new String[0]);
+    }
     private static String[] buildHumanSpriteNames() {
         ArrayList<String> out = new ArrayList<String>();
         for (int v = 0; v < 4; v++) {
@@ -250,12 +267,12 @@ public class GameView extends View {
     private static final int C_WOOD = 0xFFE8D3A8;
     private static final int C_FOOD = 0xFFF2B57A;
     private static final String ANNOUNCEMENT =
-            "v0.9.0 更新：\n"
-            + "1. 全面高清素材：48px 地形瓦片、预渲染的连绵大山/山脉、天气与危机特效贴图、开始界面整幅插画、按钮底图。不再主要靠代码逐帧画细节。\n"
-            + "2. 性能优化：移除每帧程序化画山；大山素材烘焙进分块底图缓存；雨/雪/雾/风/热浪/龟裂/尸潮等特效改为整张素材滚动叠加，大幅减少每帧绘制。\n"
-            + "3. 群山改为一整座连绵的大山脉素材，前后层次、山脊、雪线、岩层与山脚松林；不再是每格一个独立小凸起。\n"
-            + "4. 开始界面改为预渲染场景大图 + 动态雾/火星（素材叠加），并继续改善按钮质感。\n"
-            + "5. 保留上一版玩法：僵尸聚落 AI、定时夜袭、维护费、危机真实效果与可重建机制。";
+            "v0.10.0 更新：\n"
+            + "1. 动态海面：8 帧无缝水波素材循环流动，深海/海洋/浅海/河流各有层次；2×2 同类型水域合并绘制，海面不再是一格一格静止噪点。\n"
+            + "2. 远景 LOD：缩小到全图时改用干净的概括色块概览，隐藏细小装饰/树/种子/动物，画面不再密密麻麻。\n"
+            + "3. 山体碰撞与贴图对齐：山改用 48px 自动拼块素材（顶边山脊、内部岩体、山脚松林），视觉严格贴合岩石格；人物带身体半径检测，卡进山体会自动被推出。\n"
+            + "4. 村民遇袭不再原地抽搐：发现僵尸后跑去最近的士兵/兵营/市政厅报信，触发士兵前往查看迎战；威胁消失后恢复干活。\n"
+            + "5. 保留上一版全部内容：聚落 AI、夜袭、维护费、危机特效与高清素材。";
 
     public GameView(Context context) {
         super(context);
@@ -291,6 +308,8 @@ public class GameView extends View {
         ArrayList<String> names = new ArrayList<String>();
         for (String n : ALL_SPRITES) names.add(n);
         for (String n : HUMAN_SPRITES) names.add(n);
+        for (String n : MOUNTAIN_HI_SPRITES) names.add(n);
+        for (String n : WATER_ANIM_SPRITES) names.add(n);
         for (String n : names) {
             try {
                 InputStream in = getContext().getAssets().open("sprites/" + n + ".png");
@@ -536,26 +555,55 @@ public class GameView extends View {
         if (world == null) return;
         chunkCache.clear();
         minimapBmp = Bitmap.createBitmap(world.cols, world.rows, Bitmap.Config.ARGB_8888);
-        // 8px/格的全图概览：缩到全图视野时用它代替大量分块
+        // 远景 LOD：干净的概括色块（不再把高密度瓦片硬缩小成噪点）
         overviewBmp = Bitmap.createBitmap(world.cols * OVERVIEW_PX, world.rows * OVERVIEW_PX, Bitmap.Config.RGB_565);
         Canvas oc = new Canvas(overviewBmp);
+        fillPaint.setShader(null);
+        fillPaint.setStyle(Paint.Style.FILL);
         for (int r = 0; r < world.rows; r++) {
             for (int c = 0; c < world.cols; c++) {
                 byte t = world.terrainCell(c, r);
-                minimapBmp.setPixel(c, r, World.terrainColor(t));
-                int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
-                Bitmap b = tileBitmap(t, v);
-                if (b != null) {
-                    dstRect.set(c * OVERVIEW_PX, r * OVERVIEW_PX, (c + 1) * OVERVIEW_PX, (r + 1) * OVERVIEW_PX);
-                    oc.drawBitmap(b, null, dstRect, pix);
+                int base = World.terrainColor(t);
+                minimapBmp.setPixel(c, r, base);
+                float f = 0.94f + hash01(c * 7 + 3, r * 13 + 5) * 0.12f;
+                if (t == World.ROCK) {
+                    // 山体在概览里用明暗概括山脊
+                    boolean up = r > 0 && world.terrainCell(c, r - 1) == World.ROCK;
+                    boolean down = r + 1 < world.rows && world.terrainCell(c, r + 1) == World.ROCK;
+                    if (!up) f += 0.14f;
+                    if (down) f -= 0.06f;
                 }
+                int rr = Math.min(255, (int) (((base >> 16) & 255) * f));
+                int gg = Math.min(255, (int) (((base >> 8) & 255) * f));
+                int bb = Math.min(255, (int) ((base & 255) * f));
+                fillPaint.setColor(0xFF000000 | (rr << 16) | (gg << 8) | bb);
+                oc.drawRect(c * OVERVIEW_PX, r * OVERVIEW_PX,
+                        (c + 1) * OVERVIEW_PX, (r + 1) * OVERVIEW_PX, fillPaint);
             }
         }
     }
 
     private static long chunkKey(int cx, int cy) { return (((long) cx) << 32) ^ (cy & 0xFFFFFFFFL); }
 
-    /** 按 8×8 格一块懒生成底图（大地图 448×264 格不能整张烘焙进内存） */
+    private boolean isRockCell(int c, int r) {
+        if (c < 0 || r < 0 || c >= world.cols || r >= world.rows) return false;
+        return world.terrainCell(c, r) == World.ROCK;
+    }
+
+    /** 48px 山体自动拼块：根据上下左右岩石邻居选择预渲染瓦片，视觉严格贴合不可通行格 */
+    private Bitmap rockAutotileBitmap(int c, int r, int variant) {
+        int mask = 0;
+        if (isRockCell(c, r - 1)) mask |= 1;
+        if (isRockCell(c + 1, r)) mask |= 2;
+        if (isRockCell(c, r + 1)) mask |= 4;
+        if (isRockCell(c - 1, r)) mask |= 8;
+        Bitmap b = sprites.get("mnt_" + mask + "_" + (Math.abs(variant) & 3));
+        if (b == null) b = sprites.get("mnt_" + mask + "_0");
+        if (b == null) b = tileBitmap(World.ROCK, variant);
+        return b;
+    }
+
+    /** 按 8×8 格一块懒生成底图；山体直接用自动拼块，不再覆盖到可走地面 */
     private Bitmap chunkBitmap(int cx, int cy) {
         long key = chunkKey(cx, cy);
         Bitmap bmp = chunkCache.get(key);
@@ -573,6 +621,8 @@ public class GameView extends View {
                 Bitmap b;
                 if (game != null && game.onRoadCell((c + 0.5f) * World.TILE, (r + 0.5f) * World.TILE)) {
                     b = roadBitmap(t, v, c, r);
+                } else if (t == World.ROCK) {
+                    b = rockAutotileBitmap(c, r, (int) (hash01(c * 13 + 7, r * 17 + 3) * 100f));
                 } else {
                     b = baseTerrainBitmap(t, v, c, r);
                 }
@@ -581,59 +631,8 @@ public class GameView extends View {
                 canvas.drawBitmap(b, null, dstRect, pix);
             }
         }
-        drawMountainOverlays(canvas, c0, r0);
         chunkCache.put(key, bmp);
         return bmp;
-    }
-
-    private int rockCountAround(int c, int r, int rad) {
-        int n = 0;
-        for (int rr = r - rad; rr <= r + rad; rr++) {
-            for (int cc = c - rad; cc <= c + rad; cc++) {
-                if (cc < 0 || rr < 0 || cc >= world.cols || rr >= world.rows) continue;
-                if (world.terrainCell(cc, rr) == World.ROCK) n++;
-            }
-        }
-        return n;
-    }
-
-    /** 把预渲染的大山/山脉素材烘焙进分块底图：只在生成缓存时贴图，不再每帧画山 */
-    private void drawMountainOverlays(Canvas canvas, int c0, int r0) {
-        // 大山素材宽 384/192、高 288/160 像素，覆盖多个格子；扩大锚点搜索范围保证跨块山体完整
-        for (int r = r0 - 1; r <= r0 + 12; r++) {
-            for (int c = c0 - 4; c <= c0 + 11; c++) {
-                if (r < 0 || c < 0 || r >= world.rows || c >= world.cols) continue;
-                if (world.terrainCell(c, r) != World.ROCK) continue;
-                float h = hash01(c * 23 + 7, r * 13 + 3);
-                float px = (c + 0.5f - c0) * BG_TILE_PX;
-                float base = (r + 1 - r0) * BG_TILE_PX;
-                if (h < 0.18f) {
-                    int n = rockCountAround(c, r, 4);
-                    if (n >= 18 && h < 0.045f) {
-                        Bitmap b = sprites.get("mountain_range_" + ((int) (h * 10000f) & 3));
-                        if (b != null) {
-                            dstRect.set(px - 192f, base + 8f - 288f, px + 192f, base + 8f);
-                            canvas.drawBitmap(b, null, dstRect, pix);
-                            continue;
-                        }
-                    } else if (n >= 3) {
-                        Bitmap b = sprites.get("mountain_massif_" + ((int) (h * 10000f) % 6));
-                        if (b != null) {
-                            dstRect.set(px - 96f, base + 6f - 160f, px + 96f, base + 6f);
-                            canvas.drawBitmap(b, null, dstRect, pix);
-                        }
-                    }
-                }
-                int n3 = rockCountAround(c, r, 1);
-                if (n3 <= 2 && h < 0.6f) {
-                    Bitmap b = sprites.get("mountain_ridge_" + ((int) (h * 10000f) & 3));
-                    if (b != null) {
-                        dstRect.set(px - 48f, base + 4f - 80f, px + 48f, base + 4f);
-                        canvas.drawBitmap(b, null, dstRect, pix);
-                    }
-                }
-            }
-        }
     }
 
     private void paintRoadTile(int c, int r) {
@@ -641,7 +640,9 @@ public class GameView extends View {
         byte ter = world.terrainCell(c, r);
         boolean hasRoad = game != null && game.onRoadCell((c + 0.5f) * World.TILE, (r + 0.5f) * World.TILE);
         int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
-        Bitmap b = hasRoad ? roadBitmap(ter, v, c, r) : baseTerrainBitmap(ter, v, c, r);
+        Bitmap b = hasRoad ? roadBitmap(ter, v, c, r)
+                : (ter == World.ROCK ? rockAutotileBitmap(c, r, (int) (hash01(c * 13 + 7, r * 17 + 3) * 100f))
+                : baseTerrainBitmap(ter, v, c, r));
         if (b == null) return;
         int cc = c / CHUNK_TILES, cr = r / CHUNK_TILES;
         Bitmap chunk = chunkBitmap(cc, cr);
@@ -830,8 +831,9 @@ public class GameView extends View {
         float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
         int visibleChunksX = (int) Math.ceil((halfW * 2f) / (CHUNK_TILES * World.TILE)) + 1;
         int visibleChunksY = (int) Math.ceil((halfH * 2f) / (CHUNK_TILES * World.TILE)) + 1;
-        if ((long) visibleChunksX * visibleChunksY > 56 && overviewBmp != null) {
-            // 缩到全局视野：用 8px/格的整图概览（避免一次加载几百个分块）
+        boolean farLod = ppu * World.TILE < 15f;
+        if ((farLod || (long) visibleChunksX * visibleChunksY > 56) && overviewBmp != null) {
+            // 远景 LOD：干净的概括色块概览（避免高密度瓦片/小物件造成满屏噪点）
             dstRect.set(0f, 0f, worldW * bgPxPerWorld, worldH * bgPxPerWorld);
             c.drawBitmap(overviewBmp, null, dstRect, pix);
         } else {
@@ -848,15 +850,78 @@ public class GameView extends View {
             }
         }
         c.restore();
-        drawWaterShimmer(c);
+        if (!farLod) {
+            drawAnimatedWater(c);
+            drawWaterShimmer(c);
+            drawDecals(c);
+        }
         drawHexZone(c);
-        drawDecals(c);
         drawEntities(c);
         drawShips(c);
-        drawProjectiles(c);
-        drawParticles(c);
-        drawFloatTexts(c);
+        if (!farLod) {
+            drawProjectiles(c);
+            drawParticles(c);
+            drawFloatTexts(c);
+        }
         c.restore();
+    }
+
+    private boolean isFarView() { return ppu * World.TILE < 15f; }
+
+    private String waterTypeName(byte t) {
+        if (t == World.DEEP) return "deep";
+        if (t == World.OCEAN) return "ocean";
+        if (t == World.SHALLOW) return "shallow";
+        if (t == World.RIVER) return "river";
+        return null;
+    }
+
+    /** 动态海面：8 帧无缝水波贴图；2×2 同类型水域合并绘制，混合海岸用同一大图的象限裁剪保证接缝连续 */
+    private void drawAnimatedWater(Canvas c) {
+        if (world == null || ppu * World.TILE < 6f) return;
+        float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
+        int c0 = Math.max(0, (int) Math.floor((camX - halfW) / World.TILE));
+        int c1 = Math.min(world.cols - 1, (int) Math.floor((camX + halfW) / World.TILE));
+        int r0 = Math.max(0, (int) Math.floor((camY - halfH) / World.TILE));
+        int r1 = Math.min(world.rows - 1, (int) Math.floor((camY + halfH) / World.TILE));
+        int frame = ((int) (timeSec * 6f)) & 7;
+        int bc0 = (c0 / 2) * 2, br0 = (r0 / 2) * 2;
+        for (int r = br0; r <= r1; r += 2) {
+            for (int col = bc0; col <= c1; col += 2) {
+                boolean uniform = false;
+                String kind = null;
+                if (col + 1 < world.cols && r + 1 < world.rows) {
+                    kind = waterTypeName(world.terrainCell(col, r));
+                    if (kind != null
+                            && kind.equals(waterTypeName(world.terrainCell(col + 1, r)))
+                            && kind.equals(waterTypeName(world.terrainCell(col, r + 1)))
+                            && kind.equals(waterTypeName(world.terrainCell(col + 1, r + 1)))) uniform = true;
+                }
+                if (uniform) {
+                    Bitmap b = sprites.get("water2_" + kind + "_0_" + frame);
+                    if (b != null) {
+                        dstRect.set(sx(col * World.TILE), sy(r * World.TILE),
+                                sx((col + 2) * World.TILE), sy((r + 2) * World.TILE));
+                        c.drawBitmap(b, null, dstRect, pix);
+                        continue;
+                    }
+                }
+                // 混合块：从同一张 96px 波形图里裁剪对应象限，保证与相邻大海块接缝一致
+                for (int dr = 0; dr < 2 && r + dr <= r1; dr++) {
+                    for (int dc = 0; dc < 2 && col + dc <= c1; dc++) {
+                        int cc = col + dc, rr = r + dr;
+                        String k = waterTypeName(world.terrainCell(cc, rr));
+                        if (k == null) continue;
+                        Bitmap b = sprites.get("water2_" + k + "_0_" + frame);
+                        if (b == null) continue;
+                        srcRect.set(dc * 48, dr * 48, dc * 48 + 48, dr * 48 + 48);
+                        dstRect.set(sx(cc * World.TILE), sy(rr * World.TILE),
+                                sx((cc + 1) * World.TILE), sy((rr + 1) * World.TILE));
+                        c.drawBitmap(b, srcRect, dstRect, pix);
+                    }
+                }
+            }
+        }
     }
 
     // ================== 昼夜与自然现象 ==================
@@ -1111,29 +1176,32 @@ public class GameView extends View {
 
     private void drawEntities(Canvas c) {
         sortCount = 0;
+        boolean farLod = isFarView();
         for (int i = 0; i < game.portalCount; i++) {
             if (!inView(game.portalX[i], game.portalY[i], 100f)) continue;
             obtainItem(1, null, i, game.portalY[i]);
         }
-        for (int i = 0; i < game.decor.size(); i++) {
-            Game.Decor d = game.decor.get(i);
-            if (!inView(d.x, d.y, 70f)) continue;
-            obtainItem(0, d, d.type, d.y);
-        }
-        for (int i = 0; i < game.trees.size(); i++) {
-            Game.Tree t = game.trees.get(i);
-            if (!inView(t.x, t.y, 90f)) continue;
-            obtainItem(6, t, t.big ? 1 : 0, t.y);
-        }
-        for (int i = 0; i < game.seeds.size(); i++) {
-            Game.Seed sd = game.seeds.get(i);
-            if (!inView(sd.x, sd.y, 20f)) continue;
-            obtainItem(7, sd, 0, sd.y);
-        }
-        for (int i = 0; i < game.berries.size(); i++) {
-            Game.Berry br = game.berries.get(i);
-            if (!inView(br.x, br.y, 30f)) continue;
-            obtainItem(8, br, 0, br.y);
+        if (!farLod) {
+            for (int i = 0; i < game.decor.size(); i++) {
+                Game.Decor d = game.decor.get(i);
+                if (!inView(d.x, d.y, 70f)) continue;
+                obtainItem(0, d, d.type, d.y);
+            }
+            for (int i = 0; i < game.trees.size(); i++) {
+                Game.Tree t = game.trees.get(i);
+                if (!inView(t.x, t.y, 90f)) continue;
+                obtainItem(6, t, t.big ? 1 : 0, t.y);
+            }
+            for (int i = 0; i < game.seeds.size(); i++) {
+                Game.Seed sd = game.seeds.get(i);
+                if (!inView(sd.x, sd.y, 20f)) continue;
+                obtainItem(7, sd, 0, sd.y);
+            }
+            for (int i = 0; i < game.berries.size(); i++) {
+                Game.Berry br = game.berries.get(i);
+                if (!inView(br.x, br.y, 30f)) continue;
+                obtainItem(8, br, 0, br.y);
+            }
         }
         for (int i = 0; i < game.buildings.size(); i++) {
             Game.Building b = game.buildings.get(i);
@@ -1150,10 +1218,12 @@ public class GameView extends View {
             if (!inView(z.x, z.y, 50f)) continue;
             obtainItem(4, z, z.type, z.y);
         }
-        for (int i = 0; i < game.animals.size(); i++) {
-            Game.Animal a = game.animals.get(i);
-            if (!inView(a.x, a.y, 40f)) continue;
-            obtainItem(5, a, a.type, a.y);
+        if (!farLod) {
+            for (int i = 0; i < game.animals.size(); i++) {
+                Game.Animal a = game.animals.get(i);
+                if (!inView(a.x, a.y, 40f)) continue;
+                obtainItem(5, a, a.type, a.y);
+            }
         }
         Collections.sort(sortList.subList(0, sortCount));
         for (int i = 0; i < sortCount; i++) {
@@ -1332,7 +1402,7 @@ public class GameView extends View {
         drawSpriteH(c, name, z.x + lunge, z.y + bob, hWorld, (int) (z.facing < 0 ? -1 : 1), pix);
         if (z.hitFlash > 0f) drawSpriteH(c, name, z.x + lunge, z.y + bob, hWorld, (int) (z.facing < 0 ? -1 : 1), flashPix);
         if (z.hp < z.maxHp - 0.01f) drawHealthBar(c, z.x, z.y - hWorld - 4f, 20f, z.hp / z.maxHp);
-        if (z.level >= 4) {
+        if (z.level >= 4 && !isFarView()) {
             textPaint.setTypeface(boldFace);
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setTextSize(dp(7.6f));

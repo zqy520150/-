@@ -2866,6 +2866,129 @@ def make_start_bg(made, W=1600, H=900):
     return img.convert("RGB").convert("RGBA")
 
 
+def make_water_frame(kind, variant, frame, S):
+    """可平铺的动画水面帧（48/96px），4 帧循环，用周期波函数保证无缝。"""
+    pal = {
+        "deep": ((16, 40, 68), (26, 60, 92), (46, 88, 122), (120, 172, 196)),
+        "ocean": ((28, 72, 106), (42, 96, 132), (66, 124, 158), (150, 200, 214)),
+        "shallow": ((50, 128, 146), (70, 156, 172), (104, 192, 204), (198, 236, 240)),
+        "river": ((54, 130, 154), (74, 162, 186), (118, 200, 214), (206, 242, 246)),
+    }
+    dark, mid, light, foam = pal[kind]
+    rng = random.Random(hash((kind, variant)) & 0xffff)
+    img = Image.new("RGBA", (S, S), (mid[0], mid[1], mid[2], 255))
+    px = img.load()
+    ph = frame * (2.0 * math.pi / 8.0)
+    # 每个 variant 不同的波向/频率
+    f1 = 2 + variant; f2 = 3 + variant * 2
+    for y in range(S):
+        v = y / float(S)
+        for x in range(S):
+            u = x / float(S)
+            w = (math.sin(2 * math.pi * (v * f1 + u * 1.0) + ph) * 0.55
+                 + math.sin(2 * math.pi * (v * f2 - u * 2.0) + ph * 1.7 + variant) * 0.30
+                 + math.sin(2 * math.pi * (u * 3.0 + v * 1.0) + ph * 0.7) * 0.15)
+            t = max(0.0, min(1.0, 0.5 + 0.5 * w))
+            if t < 0.35:
+                col = _mixc(dark, mid, t / 0.35)
+            elif t < 0.75:
+                col = _mixc(mid, light, (t - 0.35) / 0.40)
+            else:
+                col = (int(light[0] + (foam[0] - light[0]) * (t - 0.75) / 0.25),
+                       int(light[1] + (foam[1] - light[1]) * (t - 0.75) / 0.25),
+                       int(light[2] + (foam[2] - light[2]) * (t - 0.75) / 0.25), 255)
+            # 细小泡沫只出现在波峰
+            if w > 0.62 and rng.random() < 0.035:
+                col = (foam[0], foam[1], foam[2], 255)
+            # 轻微波纹暗线
+            if 0 < y < S - 1 and (x + y) % 17 == 0 and w < 0.15:
+                col = _mixc(col, dark, 0.35)
+            px[x, y] = col
+    return img
+
+
+def make_mountain_tile(mask, variant, seed):
+    """48px 自动拼接山体瓦片：mask 位 up=1,right=2,down=4,left=8。
+    顶边格有锯齿山脊/雪线，内部格是无缝岩体，底边格有松林；轮廓严格贴合岩石格，不会盖到可走地面。"""
+    S = 48
+    rng = random.Random(seed)
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    px = img.load()
+    up = (mask & 1) != 0; right = (mask & 2) != 0
+    down = (mask & 4) != 0; left = (mask & 8) != 0
+    dark = (52, 66, 74); mid = (84, 100, 104); lit = (126, 140, 136)
+    snow = (222, 231, 227); snow_sh = (172, 190, 196)
+    if up:
+        tops = [0] * S
+    else:
+        # 顶边山脊：两端与相邻岩石格对齐，中间 1~2 个尖峰
+        edgeL = 22 if left else 38
+        edgeR = 22 if right else 38
+        peaks = []
+        pc = 0.34 + (variant - 1.5) * 0.08
+        peaks.append((pc, rng.uniform(42, 48), rng.uniform(0.34, 0.46)))
+        if variant % 3 != 2:
+            peaks.append((1.0 - pc + rng.uniform(-0.03, 0.03), rng.uniform(36, 46), rng.uniform(0.28, 0.40)))
+        tops = []
+        for x in range(S):
+            t = x / float(S - 1)
+            y = edgeL + (edgeR - edgeL) * t
+            for cx, ph, pw in peaks:
+                d = abs(t - cx) / pw
+                if d < 1.0:
+                    y = min(y, S - ph * ((1.0 - d) ** 0.95))
+            y += (rng.random() - 0.5) * 2.2
+            tops.append(int(round(max(1.0, min(40.0, y)))))
+    for x in range(S):
+        top = tops[x]
+        if top >= S:
+            continue
+        # 坡度光照
+        lx = max(0, x - 4); rx = min(S - 1, x + 4)
+        slope = (tops[lx] - tops[rx]) / 8.0
+        l = max(0.0, min(1.0, 0.50 + slope * 0.30))
+        height = S - top
+        for y in range(top, S):
+            d = (y - top) / float(max(1, height))
+            # 雪：只有顶边格的山脊线上方
+            snowcap = (not up) and height > 26 and (y - top) < (8.0 + 3.5 * math.sin(x * 0.45 + seed) + 2.0)
+            n = rng.random()
+            if snowcap:
+                c = _mixc(snow_sh, snow, l)
+                c = _mixc(c, dark, 0.10 * d)
+            else:
+                l2 = min(1.0, l + (1.0 - d) * 0.20)
+                base = _mixc(dark, mid, l2)
+                base = _mixc(base, lit, min(1.0, l2 * l2 * 0.80))
+                if n < 0.035:
+                    base = _mixc(base, dark, 0.30)
+                elif n > 0.965:
+                    base = _mixc(base, lit, 0.25)
+                # 少量裂隙
+                if ((x * 11 + y * 7 + seed) % 173 == 0):
+                    base = _mixc(base, dark, 0.55)
+                c = _mixc(_mixc(base, dark, 0.24 * d), base,
+                          max(0.0, min(1.0, 0.92 + (rng.random() - 0.5) * 0.12)))
+            # 左右/底部边缘压暗，形成山体立面
+            if not left and x < 3:
+                c = _mixc(c, dark, 0.35)
+            if not right and x >= S - 3:
+                c = _mixc(c, dark, 0.35)
+            px[x, y] = c
+    if not down:
+        # 山脚松林（像素树）
+        for _ in range(6):
+            tx = rng.randrange(3, S - 3)
+            th = rng.randint(6, 12)
+            for yy in range(S - 1 - th, S - 1):
+                half = max(1, int((yy - (S - 1 - th)) * 0.38))
+                for xx in range(max(0, tx - half), min(S, tx + half + 1)):
+                    px[xx, yy] = (24, 44, 34, 255) if (yy + xx) % 5 else (34, 58, 42, 255)
+        for x in range(S):
+            px[x, S - 1] = (20, 34, 28, 255)
+    return img
+
+
 def make_world_tiles():
     out = {}
     out["tile_deep_0"] = _noise_tile(301, (23, 54, 86, 255), (20, 48, 78, 255), (28, 62, 96, 255), "water", 1, (38, 78, 112, 255))
@@ -3472,6 +3595,12 @@ def main():
         put_img("tile_bridge_hi_%d" % i, make_hd_tile("bridge", 1200 + i))
     for i in range(4):
         put_img("tile_rock_hi_%d" % i, make_hd_tile("rock", 1210 + i))
+    for mask in range(16):
+        for v in range(4):
+            put_img("mnt_%d_%d" % (mask, v), make_mountain_tile(mask, v, 5000 + mask * 17 + v))
+    for kind in ("deep", "ocean", "shallow", "river"):
+        for fr in range(8):
+            put_img("water2_%s_0_%d" % (kind, fr), make_water_frame(kind, 0, fr, 96))
     for i in range(6):
         put_img("mountain_massif_%d" % i, make_mountain_massif(1300 + i))
     for i in range(4):
@@ -3555,6 +3684,23 @@ def main():
 
     if "start_bg" in made:
         made["start_bg"].resize((800, 450), Image.LANCZOS).save(os.path.join(PREV, "start_bg.png"))
+    # 山体自动拼接预览
+    try:
+        prev = Image.new("RGBA", (48 * 10, 48 * 7), (70, 112, 62, 255))
+        rocks = set((c, r) for r in range(1, 6) for c in range(1, 9)
+                    if not (r == 1 and c in (1, 8)) and not (r == 5 and c in (4, 5)))
+        for r in range(7):
+            for c in range(10):
+                if (c, r) in rocks:
+                    mask = (1 if (c, r - 1) in rocks else 0) | (2 if (c + 1, r) in rocks else 0) | \
+                           (4 if (c, r + 1) in rocks else 0) | (8 if (c - 1, r) in rocks else 0)
+                    im = made["mnt_%d_%d" % (mask, (c * 7 + r * 3) % 4)]
+                else:
+                    im = made.get("tile_grass_hi_%d" % ((c * 3 + r) % 5)) or made.get("tile_grass_0")
+                prev.alpha_composite(im, (c * 48, r * 48))
+        prev.save(os.path.join(PREV, "mountain_autotile.png"))
+    except Exception:
+        pass
     # 生成启动图标：32x32 像素画，放大 6 倍 = 192
     ic = make_icon()
     for d, px in (("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)):

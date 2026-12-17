@@ -72,11 +72,15 @@ public class GameTest {
     }
 
     static float[] findSpecialSpot(Game g, int type) {
-        for (int r = 1; r < g.world.rows - 1; r++) {
-            float cy = r * 24f;
-            for (int c = 1; c < g.world.cols - 1; c++) {
-                float cx = c * 24f;
-                if (g.specialPlacementError(type, cx, cy) == null) return new float[]{cx, cy};
+        for (int pass = 0; pass < 4; pass++) {
+            float ox = (pass == 1 || pass == 2) ? 12f : 0f;
+            float oy = (pass == 1 || pass == 3) ? 12f : 0f;
+            for (int r = 1; r < g.world.rows - 1; r++) {
+                float cy = r * 24f + oy;
+                for (int c = 1; c < g.world.cols - 1; c++) {
+                    float cx = c * 24f + ox;
+                    if (g.specialPlacementError(type, cx, cy) == null) return new float[]{cx, cy};
+                }
             }
         }
         return null;
@@ -699,6 +703,12 @@ public class GameTest {
                 "新石器时代研究建筑叫祭坛");
         g.era = 2;
         check(g.researcherName().equals("史官"), "青铜时代科研人员叫史官");
+        // 这段测试只验证科技/观察者，不让早已到来的僵尸破坏主城影响建造范围
+        g.zombies.clear();
+        if (g.colonies.get(0).townHall == null || !g.colonies.get(0).townHall.alive) {
+            g.materials = 999f;
+            g.rebuildTownHall();
+        }
         g.materials = 999f; g.decor.clear();
         float[] spot = findSpecialSpot(g, Game.ACADEMY);
         check(spot != null, "能找到学宫建筑位置");
@@ -890,6 +900,34 @@ public class GameTest {
         boolean raiding = false;
         for (Game.Zombie z : gr.zombies) if (z.alive && z.raiding) raiding = true;
         check(gr.raidCount >= 1 && raiding, "夜袭倒计时结束会派出智能僵尸队伍");
+
+        // 村民遇僵尸：不原地抽搐，跑去向士兵/兵营报信
+        Game ga = started(12345L);
+        Game.Human v = null;
+        for (Game.Human h : ga.humans) if (h.type == Game.H_VILLAGER) { v = h; break; }
+        check(v != null, "有村民可测试报警");
+        if (v != null) {
+            Game.Zombie nearZ = ga.spawnZombieAt(Game.Z_WALKER, v.x + 60f, v.y, 1, 0, 1);
+            ga.update(0.05f);
+            check(v.reporting && ga.alarmTime > 0f, "村民发现僵尸后进入报信状态并发出警报");
+            float gd0 = dist(v.x, v.y, v.guardX, v.guardY);
+            for (int i = 0; i < 20 && nearZ.alive; i++) ga.update(0.05f);
+            float gd1 = dist(v.x, v.y, v.guardX, v.guardY);
+            check(v.reporting && gd1 <= gd0 + 2f, "村民朝固定报信目标移动，不原地来回抖");
+        }
+        // 山体碰撞：身体半径不能进入山岩
+        Game gc = started(12345L);
+        boolean rockChecked = false, rockBlockedBody = true;
+        for (int r = 1; r < gc.world.rows - 1 && !rockChecked; r++) {
+            for (int c = 1; c < gc.world.cols - 1; c++) {
+                if (gc.world.terrainCell(c, r) != World.ROCK) continue;
+                float x = (c + 0.5f) * World.TILE, y = (r + 0.5f) * World.TILE;
+                rockChecked = true;
+                if (gc.canStand(x, y, 6f)) rockBlockedBody = false;
+                break;
+            }
+        }
+        check(rockChecked && rockBlockedBody, "山岩带身体半径阻挡，村民不会走进山里");
     }
 
     static void saveLoadTests() {
