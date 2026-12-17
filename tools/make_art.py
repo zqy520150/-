@@ -8,7 +8,8 @@
 """
 import os
 import random
-from PIL import Image
+import math
+from PIL import Image, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -2297,6 +2298,574 @@ def make_rock_tile(seed):
     return img
 
 
+# ==================== v0.9 高清素材：48px 地形 / 预渲染大山 / 天气特效 / 开始界面 ====================
+
+def _wrap_dot(d, S, x, y, r, fill):
+    for dx in (-S, 0, S):
+        for dy in (-S, 0, S):
+            d.ellipse([x + dx - r, y + dy - r, x + dx + r, y + dy + r], fill=fill)
+
+
+def _wrap_line(d, S, x0, y0, x1, y1, fill, width=1):
+    for dx in (-S, 0, S):
+        for dy in (-S, 0, S):
+            d.line([(x0 + dx, y0 + dy), (x1 + dx, y1 + dy)], fill=fill, width=width)
+
+
+def make_hd_tile(kind, seed, S=48):
+    """48x48 高清地形瓦片（离线生成 PNG，运行时只贴图，不再每帧画细节）。"""
+    rng = random.Random(seed)
+    pal = {
+        "grass": ((74, 120, 54, 255), (58, 100, 42, 255), (96, 146, 68, 255)),
+        "forest": ((49, 92, 42, 255), (34, 70, 32, 255), (78, 126, 54, 255)),
+        "beach": ((205, 184, 130, 255), (176, 152, 102, 255), (232, 214, 164, 255)),
+        "dirt": ((138, 108, 73, 255), (110, 84, 56, 255), (164, 132, 92, 255)),
+        "grave": ((96, 104, 88, 255), (70, 78, 66, 255), (126, 132, 108, 255)),
+        "rock": ((72, 86, 76, 255), (50, 62, 58, 255), (96, 110, 98, 255)),
+        "deep": ((22, 52, 82, 255), (16, 40, 68, 255), (34, 70, 102, 255)),
+        "ocean": ((40, 92, 128, 255), (28, 72, 106, 255), (60, 116, 150, 255)),
+        "shallow": ((70, 156, 172, 255), (52, 130, 148, 255), (104, 192, 204, 255)),
+        "river": ((74, 162, 186, 255), (54, 130, 154, 255), (116, 198, 212, 255)),
+    }
+    if kind == "bridge":
+        img = Image.new("RGBA", (S, S), (104, 72, 42, 255))
+        d = ImageDraw.Draw(img, "RGBA")
+        for y in range(0, S, 8):
+            d.rectangle([0, y, S, y + 7], fill=(146, 104, 62, 255))
+            d.line([(0, y + 7), (S, y + 7)], fill=(70, 46, 28, 255), width=1)
+            d.line([(0, y + 1), (S, y + 1)], fill=(172, 130, 82, 255), width=1)
+            for x in range(4, S, 12):
+                d.point((x, y + 4), fill=(54, 36, 24, 255))
+        for x in (0, S - 2):
+            d.rectangle([x, 0, x + 1, S], fill=(72, 48, 30, 255))
+        return img.convert("RGB").convert("RGBA")
+    base, dark, light = pal.get(kind, pal["grass"])
+    img = Image.new("RGBA", (S, S), base)
+    px = img.load()
+    for y in range(S):
+        for x in range(S):
+            n = rng.random()
+            if n < 0.16:
+                px[x, y] = dark
+            elif n > 0.88:
+                px[x, y] = light
+    d = ImageDraw.Draw(img, "RGBA")
+    if kind == "grass":
+        for _ in range(90):
+            x, y = rng.randrange(S), rng.randrange(S)
+            col = dark if rng.random() < 0.5 else light
+            _wrap_line(d, S, x, y, x + rng.randint(-1, 1), y - rng.randint(2, 4), col)
+        for _ in range(7):
+            _wrap_dot(d, S, rng.randrange(S), rng.randrange(S), 1,
+                      rng.choice([(236, 226, 142, 255), (226, 204, 220, 255), (240, 238, 214, 255)]))
+        for _ in range(4):
+            _wrap_dot(d, S, rng.randrange(S), rng.randrange(S), rng.randint(2, 4), (64, 108, 48, 200))
+    elif kind == "forest":
+        for _ in range(80):
+            cx, cy = rng.randrange(S), rng.randrange(S)
+            col = rng.choice([(40, 78, 36, 255), (62, 106, 44, 255), (84, 128, 58, 255), (30, 60, 30, 255)])
+            _wrap_dot(d, S, cx, cy, rng.randint(2, 5), col)
+        for _ in range(8):
+            x = rng.randrange(S)
+            y = rng.randrange(S)
+            _wrap_line(d, S, x, y, x, y + rng.randint(4, 8), (58, 42, 28, 255), 2)
+    elif kind in ("beach",):
+        for _ in range(26):
+            _wrap_line(d, S, rng.randrange(S), rng.randrange(S), rng.randrange(S), rng.randrange(S), (188, 166, 116, 120))
+        for _ in range(18):
+            _wrap_dot(d, S, rng.randrange(S), rng.randrange(S), rng.randint(1, 2),
+                      rng.choice([(160, 140, 104, 255), (238, 222, 180, 255), (120, 104, 82, 255)]))
+    elif kind == "dirt":
+        for _ in range(30):
+            x, y = rng.randrange(S), rng.randrange(S)
+            _wrap_dot(d, S, x, y, rng.randint(1, 3), rng.choice([(176, 146, 104, 255), (104, 78, 52, 255), (120, 96, 66, 255)]))
+        for _ in range(8):
+            _wrap_line(d, S, rng.randrange(S), rng.randrange(S), rng.randrange(S), rng.randrange(S), (120, 92, 60, 90))
+    elif kind == "grave":
+        for _ in range(26):
+            _wrap_dot(d, S, rng.randrange(S), rng.randrange(S), rng.randint(1, 3), rng.choice([(62, 70, 58, 255), (140, 146, 120, 255), (80, 88, 74, 255)]))
+        for _ in range(6):
+            x, y = rng.randrange(S), rng.randrange(S)
+            _wrap_line(d, S, x, y, x + rng.randint(-6, 6), y + rng.randint(-6, 6), (68, 76, 64, 150))
+    elif kind == "rock":
+        for y0 in range(0, S, 6):
+            yy = y0 + rng.randint(-1, 1)
+            _wrap_line(d, S, 0, yy, S, yy + rng.randint(-2, 2), (54, 66, 70, 150))
+        for _ in range(40):
+            _wrap_dot(d, S, rng.randrange(S), rng.randrange(S), rng.randint(1, 3),
+                      rng.choice([(150, 162, 158, 200), (70, 84, 88, 200), (112, 124, 122, 200)]))
+        for _ in range(10):
+            x, y = rng.randrange(S), rng.randrange(S)
+            _wrap_line(d, S, x, y, x + rng.randint(-8, 8), y + rng.randint(4, 12), (42, 52, 56, 190))
+        for _ in range(6):
+            _wrap_dot(d, S, rng.randrange(S), rng.randrange(S), rng.randint(2, 4), (74, 104, 58, 170))
+    else:  # 水面
+        for y in range(S):
+            band = math.sin((y + seed * 3) * 0.35)
+            col = base if band > -0.2 else dark
+            for x in range(S):
+                if rng.random() < 0.12:
+                    col2 = light if rng.random() < 0.55 else dark
+                else:
+                    col2 = col
+                px[x, y] = col2
+        for _ in range(18):
+            y = rng.randrange(S)
+            x = rng.randrange(S)
+            ln = rng.randint(4, 14)
+            _wrap_line(d, S, x, y, x + ln, y + rng.randint(-1, 1), (160, 214, 224, 120))
+        for _ in range(5):
+            _wrap_line(d, S, rng.randrange(S), rng.randrange(S), rng.randrange(S), rng.randrange(S), (226, 246, 250, 90))
+    return img.convert("RGB").convert("RGBA")
+
+
+def _mount_peak(d, cx, base_y, height, half_w, seed, lit, shadow, back, snow, snow_sh, snow_amt=0.24, trees=False, bounds_w=None):
+    rng = random.Random(seed)
+    if bounds_w is not None:
+        half_w = min(half_w, cx, bounds_w - cx)
+    top = base_y - height
+    # 主峰轮廓左右锯齿
+    left = []
+    right = []
+    for i in range(1, 4):
+        t = i / 4.0
+        lx = cx - half_w * t
+        ly = base_y - height * t + rng.uniform(-height * 0.05, height * 0.05)
+        rx = cx + half_w * t
+        ry = base_y - height * t + rng.uniform(-height * 0.05, height * 0.05)
+        left.append((lx, ly))
+        right.append((rx, ry))
+    left.insert(0, (cx - half_w, base_y))
+    right.insert(0, (cx + half_w, base_y))
+    ridge = (cx + rng.uniform(-half_w * 0.10, half_w * 0.10), base_y)
+    # 亮面（左）
+    d.polygon([(cx, top)] + left + [ridge], fill=lit)
+    # 暗面（右）
+    d.polygon([(cx, top)] + right + [ridge], fill=shadow)
+    # 山脊亮线
+    d.polygon([(cx, top), (ridge[0] + 2, base_y), (ridge[0] - 3, base_y), (cx - 2, top + height * 0.35)], fill=(172, 182, 176, 255))
+    # 雪顶
+    if snow_amt > 0:
+        sy0 = top + height * snow_amt
+        pts = [(cx, top)]
+        pts.append((cx - half_w * 0.42, top + height * snow_amt * 1.05))
+        for k in range(1, 5):
+            t = k / 5.0
+            pts.append((cx - half_w * 0.42 + half_w * 0.84 * t,
+                        sy0 + (4 if k % 2 else -4) + rng.uniform(-2, 2)))
+        pts.append((cx + half_w * 0.42, top + height * snow_amt * 1.05))
+        d.polygon(pts, fill=snow)
+        # 雪面右暗
+        d.polygon([(cx, top), (cx + half_w * 0.42, top + height * snow_amt * 1.05),
+                   (cx + half_w * 0.14, sy0 + 2), (cx + 2, sy0 - 2)], fill=snow_sh)
+    # 岩层线 + 裂缝
+    for k in range(1, 4):
+        t = 0.30 + k * 0.16
+        yy = top + height * t
+        x0 = cx + half_w * 0.10
+        x1 = cx + half_w * (0.55 + 0.10 * k)
+        d.line([(x0, yy), (x1, yy + rng.randint(-3, 4))], fill=(52, 66, 72, 255), width=2)
+    for _ in range(3):
+        x = cx + rng.uniform(-half_w * 0.5, half_w * 0.5)
+        y = top + height * rng.uniform(0.35, 0.8)
+        d.line([(x, y), (x + rng.randint(-8, 8), y + rng.randint(10, 24))], fill=(40, 52, 58, 255), width=2)
+    if trees:
+        for _ in range(6):
+            tx = cx + rng.uniform(-half_w * 0.75, half_w * 0.75)
+            th = rng.uniform(10, 22)
+            d.polygon([(tx, base_y - th), (tx + th * 0.36, base_y), (tx - th * 0.36, base_y)], fill=(26, 48, 36, 255))
+            d.polygon([(tx, base_y - th * 0.62), (tx + th * 0.28, base_y), (tx - th * 0.28, base_y)], fill=(38, 66, 48, 255))
+
+
+def _mixc(c1, c2, t):
+    return (int(c1[0] + (c2[0] - c1[0]) * t),
+            int(c1[1] + (c2[1] - c1[1]) * t),
+            int(c1[2] + (c2[2] - c1[2]) * t), 255)
+
+
+def _mountain_layer(seed, W, H, peaks, palette, snowline=0.55, trees=True, back=False):
+    """用高度场逐像素生成一整座山脉：连续山脊、圆润山峰、坡面明暗、雪线、岩层与松林。"""
+    rng = random.Random(seed)
+    # 高度场
+    tops = []
+    for x in range(W):
+        t = x / float(max(1, W - 1))
+        edge = math.sin(math.pi * t) ** 0.45
+        h = 0.0
+        for cx, ph, pw in peaks:
+            d = abs(x - cx) / pw
+            if d < 1.0:
+                # 尖锐山峰（不是圆顶沙丘），峰尖略收
+                h = max(h, ph * ((1.0 - d) ** 0.95))
+        h *= edge
+        h += (rng.random() - 0.5) * H * 0.035
+        h += math.sin(x * 0.8 + seed * 1.7) * H * 0.012
+        tops.append(H - max(0.0, h))
+    # 轻微平滑
+    for _ in range(1):
+        sm = []
+        for x in range(W):
+            sm.append((tops[max(0, x - 1)] + tops[x] * 2 + tops[min(W - 1, x + 1)]) / 4.0)
+        tops = sm
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    px = img.load()
+    rock_dark = palette["dark"]; rock_mid = palette["mid"]; rock_lit = palette["lit"]
+    snow_lit = palette["snow_lit"]; snow_sh = palette["snow_sh"]
+    for x in range(W):
+        top = int(round(tops[x]))
+        if top >= H:
+            continue
+        slope = (tops[max(0, x - 5)] - tops[min(W - 1, x + 5)]) / 10.0
+        lit = max(0.0, min(1.0, 0.5 + slope * 0.13))
+        if back:
+            lit = lit * 0.55 + 0.15
+        height = H - top
+        snow_noise = 0.5 + 0.5 * math.sin(x * 0.27 + seed * 2.3)
+        snow_depth = height * (0.11 + 0.15 * snow_noise)
+        for y in range(top, H):
+            d = (y - top) / float(max(1, height))
+            # 雪线：只在较高的山头且顶部区域
+            if back:
+                snow = 0.0
+            else:
+                snow = 1.0 if (height > H * snowline and (y - top) < snow_depth) else 0.0
+            n = (rng.random() - 0.5) * 0.10
+            if snow > 0.0:
+                col = _mixc(snow_sh, snow_lit, lit)
+                col = _mixc(col, rock_dark, 0.08 * d)
+            else:
+                base = _mixc(rock_dark, rock_mid, lit)
+                base = _mixc(base, rock_lit, lit * lit * 0.60)
+                # 低对比岩石斑块与碎石（随机、无规则网格）
+                if rng.random() < 0.045:
+                    base = _mixc(base, rock_dark, 0.28)
+                elif rng.random() < 0.035:
+                    base = _mixc(base, rock_lit, 0.18)
+                col = _mixc(_mixc(base, rock_dark, 0.22 * d), base,
+                            max(0.0, min(1.0, 0.90 + n)))
+                if lit > 0.62 and rng.random() < 0.05:
+                    col = _mixc(col, rock_lit, 0.30)
+            px[x, y] = col
+        # 山脊高光/阴影线
+        if not back:
+            line_col = _mixc(rock_lit, (220, 228, 222, 255), 0.30)
+            for y in range(top, min(H, top + max(2, int(height * 0.10)))):
+                if rng.random() < 0.75:
+                    px[x, y] = line_col
+    if trees:
+        # 山脚松林带（像素小三角）
+        tree_n = max(10, W // 12)
+        for _ in range(tree_n):
+            tx = rng.randrange(2, W - 2)
+            th = rng.randint(max(6, H // 16), max(10, H // 7))
+            ty = H - 1
+            for yy in range(ty - th, ty):
+                half = max(1, int((yy - (ty - th)) * 0.35))
+                for xx in range(max(0, tx - half), min(W, tx + half + 1)):
+                    px[xx, yy] = (24, 44, 34, 255) if (yy + xx) % 5 else (34, 58, 42, 255)
+        # 山脚暗部
+        for x in range(W):
+            top = int(round(tops[x]))
+            for y in range(max(top, H - 3), H):
+                px[x, y] = (20, 34, 28, 255)
+    return img
+
+
+def make_mountain_massif(seed, W=192, H=160):
+    """预渲染的一整座大山（高度场逐像素）：前后两层、连续山脊、雪线、岩层、松林。"""
+    rng = random.Random(seed)
+    front = {"dark": (52, 68, 76, 255), "mid": (88, 104, 106, 255),
+             "lit": (142, 156, 150, 255), "snow_lit": (224, 232, 228, 255),
+             "snow_sh": (172, 190, 196, 255)}
+    back_pal = {"dark": (36, 52, 62, 255), "mid": (54, 72, 82, 255),
+                "lit": (84, 104, 112, 255), "snow_lit": (190, 204, 206, 255),
+                "snow_sh": (146, 166, 176, 255)}
+    # 后排山脊
+    back_peaks = []
+    for i in range(rng.randint(2, 3)):
+        back_peaks.append((W * rng.uniform(0.18, 0.82), H * rng.uniform(0.55, 0.80), W * rng.uniform(0.20, 0.34)))
+    back = _mountain_layer(seed * 7 + 1, W, H, back_peaks, back_pal, snowline=0.62, trees=False, back=True)
+    # 前排主山脉：1~2 个宽厚主峰 + 肩峰，形成一整座大山
+    front_peaks = []
+    # 主峰与 2~3 座次峰/肩峰组成一条连绵山脊
+    front_peaks.append((W * rng.uniform(0.40, 0.60), H * rng.uniform(0.86, 0.98), W * rng.uniform(0.30, 0.42)))
+    for i in range(rng.randint(2, 3)):
+        cx = W * (0.18 + i * 0.28) + rng.uniform(-W * 0.06, W * 0.06)
+        front_peaks.append((cx, H * rng.uniform(0.58, 0.86), W * rng.uniform(0.20, 0.34)))
+    fr = _mountain_layer(seed * 31 + 3, W, H, front_peaks, front, snowline=0.58, trees=True)
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    img.alpha_composite(back)
+    img.alpha_composite(fr)
+    return img
+
+
+def make_mountain_ridge(seed, W=96, H=80):
+    rng = random.Random(seed)
+    pal = {"dark": (58, 74, 80, 255), "mid": (96, 112, 112, 255),
+           "lit": (148, 162, 156, 255), "snow_lit": (224, 232, 228, 255),
+           "snow_sh": (176, 192, 198, 255)}
+    peaks = [(W * 0.5, H * rng.uniform(0.74, 0.92), W * rng.uniform(0.44, 0.58))]
+    if rng.random() < 0.5:
+        peaks.append((W * rng.uniform(0.25, 0.75), H * rng.uniform(0.45, 0.65), W * rng.uniform(0.26, 0.40)))
+    return _mountain_layer(seed, W, H, peaks, pal, snowline=0.62, trees=True)
+
+
+def _tileable_weather(size, kind, seed):
+    rng = random.Random(seed)
+    S = size
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img, "RGBA")
+    if kind == "rain":
+        for _ in range(150):
+            x = rng.randrange(S); y = rng.randrange(S)
+            ln = rng.randint(10, 26); a = rng.randint(55, 145)
+            _wrap_line(d, S, x, y, x - ln * 0.28, y + ln, (188, 214, 232, a), rng.choice([1, 1, 2]))
+        for _ in range(20):
+            x = rng.randrange(S); y = rng.randrange(S)
+            _wrap_line(d, S, x, y, x - 2, y + 5, (230, 244, 252, 170), 1)
+    elif kind == "snow":
+        for _ in range(190):
+            x = rng.randrange(S); y = rng.randrange(S)
+            r = rng.choice([1, 1, 1, 2, 2, 3])
+            a = rng.randint(120, 235)
+            _wrap_dot(d, S, x, y, r, (238, 246, 252, a))
+        for _ in range(14):
+            x = rng.randrange(S); y = rng.randrange(S)
+            _wrap_dot(d, S, x, y, rng.randint(4, 7), (236, 244, 250, 80))
+    elif kind == "fog":
+        layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        ld = ImageDraw.Draw(layer, "RGBA")
+        for _ in range(60):
+            cx = rng.randrange(S); cy = rng.randrange(S)
+            rx = rng.randint(30, 90); ry = rng.randint(14, 38)
+            for dx in (-S, 0, S):
+                for dy in (-S, 0, S):
+                    ld.ellipse([cx + dx - rx, cy + dy - ry, cx + dx + rx, cy + dy + ry],
+                               fill=(218, 228, 234, rng.randint(10, 24)))
+        img = layer
+    elif kind == "wind":
+        for _ in range(60):
+            x = rng.randrange(S); y = rng.randrange(S)
+            ln = rng.randint(30, 90)
+            pts = [(x + i * 6, y + math.sin(i * 0.5 + rng.random()) * 4) for i in range(ln // 6)]
+            for dx in (-S, 0, S):
+                for dy in (-S, 0, S):
+                    d.line([(px + dx, py + dy) for px, py in pts], fill=(232, 242, 246, rng.randint(20, 60)), width=1)
+    elif kind == "heat":
+        for _ in range(46):
+            y = rng.randrange(S); x = rng.randrange(S); ln = rng.randint(40, 130)
+            pts = []
+            for i in range(10):
+                pts.append((x + ln * i / 9.0, y + math.sin(i * 0.9 + seed) * 5))
+            for dx in (-S, 0, S):
+                for dy in (-S, 0, S):
+                    d.line([(px + dx, py + dy) for px, py in pts], fill=(255, 190, 110, rng.randint(18, 46)), width=1)
+    elif kind == "flood":
+        for y in range(0, S, 6):
+            _wrap_line(d, S, 0, y, S, y + rng.randint(-1, 1), (120, 176, 190, rng.randint(50, 90)), 2)
+        for _ in range(40):
+            _wrap_line(d, S, rng.randrange(S), rng.randrange(S), rng.randrange(S), rng.randrange(S), (80, 132, 146, 70))
+        for _ in range(24):
+            x = rng.randrange(S); y = rng.randrange(S)
+            _wrap_line(d, S, x, y, x + rng.randint(10, 40), y, (196, 228, 232, 90))
+    elif kind == "crack":
+        for _ in range(70):
+            x = rng.randrange(S); y = rng.randrange(S); a = rng.random() * 6.28
+            ln = rng.randint(12, 34)
+            x2 = x + math.cos(a) * ln; y2 = y + math.sin(a) * ln
+            _wrap_line(d, S, x, y, x2, y2, (70, 44, 24, rng.randint(80, 150)))
+            _wrap_line(d, S, x2, y2, x2 + math.cos(a + 1.0) * ln * 0.5, y2 + math.sin(a + 1.0) * ln * 0.5,
+                       (70, 44, 24, rng.randint(60, 120)))
+    elif kind == "ember":
+        for _ in range(70):
+            x = rng.randrange(S); y = rng.randrange(S)
+            r = rng.choice([1, 1, 2, 2, 3])
+            _wrap_dot(d, S, x, y, r, (255, rng.randint(130, 190), 70, rng.randint(120, 230)))
+    return img
+
+
+def make_weather_assets():
+    out = {}
+    for kind, seed in (("rain", 701), ("snow", 702), ("fog", 703), ("wind", 704),
+                       ("heat", 705), ("flood", 706), ("crack", 707), ("ember", 708)):
+        out["fx_" + kind] = _tileable_weather(384, kind, seed)
+    # 全屏暗角（结霜 / 尸潮警报）
+    S = 384
+    for name, edge, mid, power in (("fx_frost", (200, 230, 250, 120), (140, 190, 230, 70), 0.55),
+                                    ("fx_horde", (220, 30, 30, 150), (140, 20, 20, 80), 0.50)):
+        img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        px = img.load()
+        for y in range(S):
+            for x in range(S):
+                dx = abs(x - S / 2) / (S / 2)
+                dy = abs(y - S / 2) / (S / 2)
+                m = max(dx, dy)
+                a = max(0.0, (m - power) / (1.0 - power))
+                if a > 0:
+                    a = a * a
+                    col = edge if m > power + 0.22 else mid
+                    px[x, y] = (col[0], col[1], col[2], int(col[3] * a))
+        out[name] = img
+    return out
+
+
+def make_ui_button(primary):
+    """预渲染按钮底图：金色/深色渐变、倒角、高光与描边。"""
+    W, H = 512, 96
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img, "RGBA")
+    if primary:
+        top, bot = (74, 116, 84), (30, 64, 48)
+        border = (255, 215, 106, 255)
+        inner = (118, 158, 126, 255)
+    else:
+        top, bot = (40, 58, 76), (14, 26, 38)
+        border = (106, 132, 154, 255)
+        inner = (84, 108, 128, 255)
+    for y in range(H):
+        t = y / float(H - 1)
+        col = (int(top[0] + (bot[0] - top[0]) * t),
+               int(top[1] + (bot[1] - top[1]) * t),
+               int(top[2] + (bot[2] - top[2]) * t), 255)
+        d.line([(8, y), (W - 9, y)], fill=col)
+    # 圆角蒙版
+    mask = Image.new("L", (W, H), 0)
+    md = ImageDraw.Draw(mask)
+    md.rounded_rectangle([1, 1, W - 2, H - 2], radius=16, fill=255)
+    base = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    base.paste(img, (0, 0), mask)
+    img = base
+    d = ImageDraw.Draw(img, "RGBA")
+    # 内高光条
+    d.rounded_rectangle([6, 5, W - 7, 34], radius=12, fill=inner)
+    # 描边
+    d.rounded_rectangle([1, 1, W - 2, H - 2], radius=16, outline=border, width=3)
+    d.rounded_rectangle([5, 5, W - 6, H - 6], radius=12, outline=(8, 14, 20, 255), width=1)
+    # 两端装饰菱形
+    for x in (28, W - 29):
+        d.polygon([(x, H // 2 - 10), (x + 10, H // 2), (x, H // 2 + 10), (x - 10, H // 2)],
+                  fill=border if primary else (150, 176, 196, 200))
+    return img
+
+
+def make_start_bg(made, W=1600, H=900):
+    """预渲染开始界面大图：夜空/极光/星月/层叠山脉/海面/城镇与僵尸剪影/营火。"""
+    rng = random.Random(9090)
+    img = Image.new("RGBA", (W, H), (5, 13, 24, 255))
+    d = ImageDraw.Draw(img, "RGBA")
+    # 夜空渐变
+    for y in range(H):
+        t = y / float(H)
+        if t < 0.68:
+            tt = t / 0.68
+            r = int(5 + (12 - 5) * tt); g = int(13 + (38 - 13) * tt); b = int(24 + (58 - 24) * tt)
+        else:
+            tt = (t - 0.68) / 0.32
+            r = int(10 + (16 - 10) * tt); g = int(30 + (42 - 30) * tt); b = int(42 + (36 - 42) * tt)
+        d.line([(0, y), (W, y)], fill=(r, g, b, 255))
+    # 星星
+    for _ in range(520):
+        x = rng.randrange(W); y = rng.randrange(int(H * 0.62))
+        a = rng.randint(70, 240); s = rng.choice([1, 1, 1, 2, 2, 3])
+        d.rectangle([x, y, x + s - 1, y + s - 1], fill=(246, 235, 200, a))
+    # 极光（画在单独图层再合成，避免留下透明洞）
+    aurora = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ad = ImageDraw.Draw(aurora, "RGBA")
+    for k in range(5):
+        pts = []
+        for x in range(0, W + 1, 20):
+            y = H * (0.15 + k * 0.035) + math.sin(x * 0.0035 + k * 1.3) * H * 0.045
+            pts.append((x, y))
+        pts += [(W, H * 0.45), (0, H * 0.45)]
+        ad.polygon(pts, fill=(80, 220, 170, 9) if k % 2 == 0 else (110, 120, 230, 8))
+    img.alpha_composite(aurora)
+    # 月亮与月晕
+    mx, my = int(W * 0.80), int(H * 0.19)
+    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow, "RGBA")
+    for r, a in ((180, 10), (130, 16), (90, 22)):
+        gd.ellipse([mx - r, my - r, mx + r, my + r], fill=(242, 232, 204, a))
+    img.alpha_composite(glow)
+    d.ellipse([mx - 62, my - 62, mx + 62, my + 62], fill=(242, 232, 204, 255))
+    d.ellipse([mx - 30, my - 30, mx + 30, my + 30], fill=(226, 214, 184, 255))
+    d.ellipse([mx - 42, my - 20, mx + 6, my + 30], fill=(242, 232, 204, 255))
+    # 远山三层（用预渲染山体素材铺满）
+    def paste_scaled(name, x, y_bottom, width, tint=None, alpha=255):
+        im = made.get(name)
+        if im is None:
+            return
+        h = int(im.height * width / im.width)
+        im2 = im.resize((width, h), Image.NEAREST).convert("RGBA")
+        if tint is not None or alpha < 255:
+            p = im2.load()
+            for yy in range(im2.height):
+                for xx in range(im2.width):
+                    r0, g0, b0, a0 = p[xx, yy]
+                    if a0 == 0:
+                        continue
+                    if tint is not None:
+                        r0 = (r0 * tint[0]) // 255; g0 = (g0 * tint[1]) // 255; b0 = (b0 * tint[2]) // 255
+                    p[xx, yy] = (r0, g0, b0, a0 * alpha // 255)
+        img.alpha_composite(im2, (x, y_bottom - im2.height))
+    for i in range(-1, 4):
+        paste_scaled("mountain_range_%d" % (i % 4), i * 520 - 120, int(H * 0.68), 760,
+                     tint=(120, 145, 160), alpha=170)
+    for i in range(-1, 3):
+        paste_scaled("mountain_range_%d" % ((i + 2) % 4), i * 620 - 220, int(H * 0.74), 900,
+                     tint=(170, 190, 190), alpha=230)
+    # 海面
+    d.rectangle([0, int(H * 0.72), W, H], fill=(10, 30, 42, 255))
+    sea = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sea, "RGBA")
+    for y in range(int(H * 0.72), H, 3):
+        for _ in range(6):
+            x = rng.randrange(W)
+            ln = rng.randint(20, 140)
+            sd.line([(x, y), (x + ln, y)], fill=(34, 88, 92, rng.randint(30, 90)))
+    img.alpha_composite(sea)
+    # 前景山坡
+    hill = [(0, H), (0, int(H * 0.80))]
+    for x in range(0, W + 1, 40):
+        hill.append((x, int(H * 0.80 + math.sin(x * 0.004 + 0.6) * 34 - math.sin(x * 0.0017) * 28)))
+    hill += [(W, H)]
+    d.polygon(hill, fill=(8, 24, 20, 255))
+    # 营火暖光
+    fire = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(fire, "RGBA")
+    for r, a in ((260, 12), (180, 18), (110, 26)):
+        fd.ellipse([int(W * 0.24) - r, int(H * 0.73) - r // 2, int(W * 0.24) + r, int(H * 0.73) + r // 2],
+                   fill=(255, 176, 64, a))
+    img.alpha_composite(fire)
+    # 建筑与角色（使用已有像素素材，最近邻放大）
+    def paste(name, cx, bottom, height, tint=None):
+        im = made.get(name)
+        if im is None:
+            return
+        h = height; w = int(im.width * h / im.height)
+        im2 = im.resize((w, h), Image.NEAREST).convert("RGBA")
+        img.alpha_composite(im2, (int(cx - w * 0.5), int(bottom - h)))
+    paste("tree_big", W * 0.06, H * 0.80, 190)
+    paste("house", W * 0.135, H * 0.835, 160)
+    paste("townhall", W * 0.255, H * 0.78, 290)
+    paste("academy", W * 0.355, H * 0.84, 170)
+    paste("tree_big", W * 0.41, H * 0.82, 180)
+    paste("farm", W * 0.47, H * 0.88, 120)
+    paste("soldier_e0_stone_v0_a", W * 0.58, H * 0.85, 150)
+    paste("zombie_brute_v0", W * 0.86, H * 0.80, 230)
+    paste("zombie_walker_v0_a", W * 0.74, H * 0.835, 170)
+    paste("zombie_runner_v0_a", W * 0.93, H * 0.87, 150)
+    # 火星
+    sparks = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    spd = ImageDraw.Draw(sparks, "RGBA")
+    for _ in range(120):
+        x = int(W * 0.24 + rng.gauss(0, 120)); y = int(H * 0.72 - abs(rng.gauss(0, 120)))
+        r = rng.choice([1, 1, 2, 2, 3]); a = rng.randint(80, 220)
+        spd.ellipse([x - r, y - r, x + r, y + r], fill=(255, rng.randint(130, 200), 70, a))
+    img.alpha_composite(sparks)
+    # 保证背景完全不透明，避免在真机上透出底层
+    return img.convert("RGB").convert("RGBA")
+
+
 def make_world_tiles():
     out = {}
     out["tile_deep_0"] = _noise_tile(301, (23, 54, 86, 255), (20, 48, 78, 255), (28, 62, 96, 255), "water", 1, (38, 78, 112, 255))
@@ -2888,12 +3457,39 @@ def main():
         save("tile_bank_%d" % i, im)
         tiles["bank%d" % i] = im
 
+    # v0.9 高清素材：48px 地形贴图、预渲染大山、天气/危机特效
+    for i in range(5):
+        put_img("tile_grass_hi_%d" % i, make_hd_tile("grass", 1100 + i))
+    for i in range(2):
+        put_img("tile_dirt_hi_%d" % i, make_hd_tile("dirt", 1120 + i))
+        put_img("tile_grave_hi_%d" % i, make_hd_tile("grave", 1130 + i))
+        put_img("tile_deep_hi_%d" % i, make_hd_tile("deep", 1140 + i))
+        put_img("tile_ocean_hi_%d" % i, make_hd_tile("ocean", 1150 + i))
+        put_img("tile_shallow_hi_%d" % i, make_hd_tile("shallow", 1160 + i))
+        put_img("tile_river_hi_%d" % i, make_hd_tile("river", 1170 + i))
+        put_img("tile_beach_hi_%d" % i, make_hd_tile("beach", 1180 + i))
+        put_img("tile_forest_hi_%d" % i, make_hd_tile("forest", 1190 + i))
+        put_img("tile_bridge_hi_%d" % i, make_hd_tile("bridge", 1200 + i))
+    for i in range(4):
+        put_img("tile_rock_hi_%d" % i, make_hd_tile("rock", 1210 + i))
+    for i in range(6):
+        put_img("mountain_massif_%d" % i, make_mountain_massif(1300 + i))
+    for i in range(4):
+        put_img("mountain_range_%d" % i, make_mountain_massif(1350 + i, 384, 288))
+    for i in range(4):
+        put_img("mountain_ridge_%d" % i, make_mountain_ridge(1400 + i))
+    for k, v in make_weather_assets().items():
+        put_img(k, v)
+    put_img("ui_btn_gold", make_ui_button(True))
+    put_img("ui_btn_dark", make_ui_button(False))
+    put_img("start_bg", make_start_bg(made))
+
     make_variants()
 
     # 预览：把所有素材按类别贴到一张大图上，放大 3 倍方便检查
     scale = 3
     pad = 8
-    items = [(k, made[k]) for k in made] + [("tile_" + k, v) for k, v in tiles.items()]
+    items = [(k, made[k]) for k in made if max(made[k].size) <= 200] + [("tile_" + k, v) for k, v in tiles.items()]
     maxw = 1400
     x = y = pad
     row_h = 0
@@ -2957,6 +3553,8 @@ def main():
             sh = sh.crop((0, 0, targetw, yy + rowmax + 8))
             sh.save(os.path.join(PREV, "group_%s.png" % gname))
 
+    if "start_bg" in made:
+        made["start_bg"].resize((800, 450), Image.LANCZOS).save(os.path.join(PREV, "start_bg.png"))
     # 生成启动图标：32x32 像素画，放大 6 倍 = 192
     ic = make_icon()
     for d, px in (("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)):

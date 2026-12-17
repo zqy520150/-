@@ -58,7 +58,7 @@ public class GameView extends View {
     private float camX = 0f, camY = 0f;
     private float scale = 1f;
     private static final float DEFAULT_MIN_ZOOM = 0.35f, MAX_ZOOM = 2.6f;
-    private static final int BG_TILE_PX = 32;
+    private static final int BG_TILE_PX = 48;
     private static final int CHUNK_TILES = 8;
     private static final int OVERVIEW_PX = 8;
     private float worldW = 1000f, worldH = 1000f;
@@ -66,7 +66,7 @@ public class GameView extends View {
 
     private final LinkedHashMap<Long, Bitmap> chunkCache = new LinkedHashMap<Long, Bitmap>(64, 0.75f, true) {
         @Override protected boolean removeEldestEntry(java.util.Map.Entry<Long, Bitmap> eldest) {
-            return size() > 96;
+            return size() > 48;
         }
     };
     private Bitmap minimapBmp;
@@ -201,7 +201,20 @@ public class GameView extends View {
             "tile_deep_0", "tile_deep_1", "tile_ocean_0", "tile_ocean_1",
             "tile_shallow_0", "tile_shallow_1", "tile_river_0", "tile_river_1",
             "tile_beach_0", "tile_beach_1", "tile_forest_0", "tile_forest_1",
-            "tile_rock_0", "tile_rock_1", "tile_rock_2", "tile_rock_3", "tile_bridge_0", "tile_bridge_1"};
+            "tile_rock_0", "tile_rock_1", "tile_rock_2", "tile_rock_3", "tile_bridge_0", "tile_bridge_1",
+            "tile_grass_hi_0", "tile_grass_hi_1", "tile_grass_hi_2", "tile_grass_hi_3", "tile_grass_hi_4",
+            "tile_dirt_hi_0", "tile_dirt_hi_1", "tile_grave_hi_0", "tile_grave_hi_1",
+            "tile_deep_hi_0", "tile_deep_hi_1", "tile_ocean_hi_0", "tile_ocean_hi_1",
+            "tile_shallow_hi_0", "tile_shallow_hi_1", "tile_river_hi_0", "tile_river_hi_1",
+            "tile_beach_hi_0", "tile_beach_hi_1", "tile_forest_hi_0", "tile_forest_hi_1",
+            "tile_rock_hi_0", "tile_rock_hi_1", "tile_rock_hi_2", "tile_rock_hi_3",
+            "tile_bridge_hi_0", "tile_bridge_hi_1",
+            "mountain_massif_0", "mountain_massif_1", "mountain_massif_2", "mountain_massif_3",
+            "mountain_massif_4", "mountain_massif_5",
+            "mountain_range_0", "mountain_range_1", "mountain_range_2", "mountain_range_3",
+            "mountain_ridge_0", "mountain_ridge_1", "mountain_ridge_2", "mountain_ridge_3",
+            "fx_rain", "fx_snow", "fx_fog", "fx_wind", "fx_heat", "fx_flood", "fx_crack",
+            "fx_ember", "fx_frost", "fx_horde", "ui_btn_gold", "ui_btn_dark", "start_bg"};
 
     private static final String[] HUMAN_SPRITES = buildHumanSpriteNames();
     private static String[] buildHumanSpriteNames() {
@@ -237,14 +250,12 @@ public class GameView extends View {
     private static final int C_WOOD = 0xFFE8D3A8;
     private static final int C_FOOD = 0xFFF2B57A;
     private static final String ANNOUNCEMENT =
-            "v0.8.0 更新：\n"
-            + "1. 取消集结点：士兵只在兵营/市政厅附近巡逻守备，点地面不再集结。\n"
-            + "2. 僵尸重做：认得自己的聚落；Lv1-2 游荡/追击，Lv3-4 巡逻/绕障/回巢报信，Lv5-6 组队夜袭、优先拆箭塔兵营、重伤撤退、聚落遇袭回防。聚落分墓地(出怪)/骨塔(守卫)/图腾(升级)，可被侦察、攻打、清理。\n"
-            + "3. 观察者模式修复：点空白立即清除选中并收起面板；教程只在进入时短暂提示。\n"
-            + "4. 群山重画：崎岖不规则山脊、前坡亮脊与阴影，不再是方格灰墙。\n"
-            + "5. 种子减量并会过期，地面不再铺满种子；树木成长放慢到约 60 秒；砍树基础 4 木材、每座伐木场 +1（最多 2 座）。\n"
-            + "6. 难度只加三项：定时尸潮夜袭（提前倒计时预警）、资源维护费（士兵/猎人/学者多吃粮、建筑维护与受损木材维修）；危机动真格并有专属特效：寒潮飘雪结霜、洪水暴雨涨水、旱灾热浪龟裂、尸潮红色警报。没防住会被拆建筑、感染村民，但都可以重建。\n"
-            + "7. 重做开始界面并整体打磨 HUD/按钮；版本与说明收进设置/关于。";
+            "v0.9.0 更新：\n"
+            + "1. 全面高清素材：48px 地形瓦片、预渲染的连绵大山/山脉、天气与危机特效贴图、开始界面整幅插画、按钮底图。不再主要靠代码逐帧画细节。\n"
+            + "2. 性能优化：移除每帧程序化画山；大山素材烘焙进分块底图缓存；雨/雪/雾/风/热浪/龟裂/尸潮等特效改为整张素材滚动叠加，大幅减少每帧绘制。\n"
+            + "3. 群山改为一整座连绵的大山脉素材，前后层次、山脊、雪线、岩层与山脚松林；不再是每格一个独立小凸起。\n"
+            + "4. 开始界面改为预渲染场景大图 + 动态雾/火星（素材叠加），并继续改善按钮质感。\n"
+            + "5. 保留上一版玩法：僵尸聚落 AI、定时夜袭、维护费、危机真实效果与可重建机制。";
 
     public GameView(Context context) {
         super(context);
@@ -479,20 +490,46 @@ public class GameView extends View {
 
     // ================== 世界底图 ==================
     private Bitmap tileBitmap(byte t, int variant) {
-        String name;
+        String base; int mod;
         switch (t) {
-            case World.DEEP: name = "tile_deep_" + (variant & 1); break;
-            case World.OCEAN: name = "tile_ocean_" + (variant & 1); break;
-            case World.SHALLOW: name = "tile_shallow_" + (variant & 1); break;
-            case World.RIVER: name = "tile_river_" + (variant & 1); break;
-            case World.BEACH: name = "tile_beach_" + (variant & 1); break;
-            case World.FOREST: name = "tile_forest_" + (variant & 1); break;
-            case World.ROCK: name = "tile_rock_" + (Math.abs(variant) & 3); break;
-            case World.BRIDGE: name = "tile_bridge_" + (variant & 1); break;
-            default: name = "tile_grass_" + (Math.abs(variant) % 5); break;
+            case World.DEEP: base = "deep"; mod = 2; break;
+            case World.OCEAN: base = "ocean"; mod = 2; break;
+            case World.SHALLOW: base = "shallow"; mod = 2; break;
+            case World.RIVER: base = "river"; mod = 2; break;
+            case World.BEACH: base = "beach"; mod = 2; break;
+            case World.FOREST: base = "forest"; mod = 2; break;
+            case World.ROCK: base = "rock"; mod = 4; break;
+            case World.BRIDGE: base = "bridge"; mod = 2; break;
+            default: base = "grass"; mod = 5; break;
         }
-        Bitmap b = sprites.get(name);
+        int idx = Math.abs(variant) % mod;
+        // 优先用 48px 高清瓦片（离线生成的真实素材），没有时回退旧瓦片
+        Bitmap b = sprites.get("tile_" + base + "_hi_" + idx);
+        if (b == null) {
+            int oldMod = base.equals("grass") ? 5 : (base.equals("rock") ? 4 : 2);
+            b = sprites.get("tile_" + base + "_" + (idx % oldMod));
+        }
+        if (b == null) b = sprites.get("tile_" + base + "_0");
         return b != null ? b : sprites.get("tile_grass_0");
+    }
+
+    /** 山岩格子的底层：用林地/草地底，山体由预渲染的大山贴图覆盖，避免灰方格 */
+    private Bitmap baseTerrainBitmap(byte t, int variant, int c, int r) {
+        if (t == World.ROCK) {
+            Bitmap forest = sprites.get("tile_forest_hi_" + ((c + r) & 1));
+            if (forest != null) return forest;
+            return tileBitmap(World.FOREST, variant);
+        }
+        return tileBitmap(t, variant);
+    }
+
+    private Bitmap roadBitmap(byte t, int variant, int c, int r) {
+        String nm = t == World.BRIDGE
+                ? ("tile_bridge_hi_" + ((c + r) & 1))
+                : ("tile_dirt_hi_" + ((c + r) & 1));
+        Bitmap b = sprites.get(nm);
+        if (b == null) b = sprites.get("tile_" + (t == World.BRIDGE ? "bridge" : "dirt") + "_" + ((c + r) & 1));
+        return b != null ? b : baseTerrainBitmap(t, variant, c, r);
     }
 
     private void buildWorldCaches() {
@@ -508,16 +545,6 @@ public class GameView extends View {
                 minimapBmp.setPixel(c, r, World.terrainColor(t));
                 int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
                 Bitmap b = tileBitmap(t, v);
-                if (t == World.ROCK) {
-                    // 山体用不规则山脊贴图叠在草地/林地底上，不再是方格灰墙
-                    String baseName = hash01(c * 11 + 1, r * 5 + 3) < 0.35f
-                            ? ("tile_forest_" + ((c + r) & 1)) : ("tile_grass_" + (Math.abs(c * 3 + r) % 5));
-                    Bitmap base = sprites.get(baseName);
-                    if (base != null) {
-                        dstRect.set(c * OVERVIEW_PX, r * OVERVIEW_PX, (c + 1) * OVERVIEW_PX, (r + 1) * OVERVIEW_PX);
-                        oc.drawBitmap(base, null, dstRect, pix);
-                    }
-                }
                 if (b != null) {
                     dstRect.set(c * OVERVIEW_PX, r * OVERVIEW_PX, (c + 1) * OVERVIEW_PX, (r + 1) * OVERVIEW_PX);
                     oc.drawBitmap(b, null, dstRect, pix);
@@ -545,43 +572,76 @@ public class GameView extends View {
                 int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
                 Bitmap b;
                 if (game != null && game.onRoadCell((c + 0.5f) * World.TILE, (r + 0.5f) * World.TILE)) {
-                    String nm = t == World.BRIDGE ? ("tile_bridge_" + ((c + r) & 1)) : ("tile_dirt_" + ((c + r) & 1));
-                    b = sprites.get(nm);
-                    if (b == null) b = tileBitmap(t, v);
+                    b = roadBitmap(t, v, c, r);
                 } else {
-                    b = tileBitmap(t, v);
+                    b = baseTerrainBitmap(t, v, c, r);
                 }
                 if (b == null) continue;
-                if (t == World.ROCK && !(game != null && game.onRoadCell((c + 0.5f) * World.TILE, (r + 0.5f) * World.TILE))) {
-                    String baseName = hash01(c * 11 + 1, r * 5 + 3) < 0.35f
-                            ? ("tile_forest_" + ((c + r) & 1)) : ("tile_grass_" + (Math.abs(c * 3 + r) % 5));
-                    Bitmap base = sprites.get(baseName);
-                    if (base != null) {
-                        dstRect.set(dc * BG_TILE_PX, dr * BG_TILE_PX, (dc + 1) * BG_TILE_PX, (dr + 1) * BG_TILE_PX);
-                        canvas.drawBitmap(base, null, dstRect, pix);
-                    }
-                    // 近景山体由 drawMountains() 用跨格的不规则山脊实时绘制
-                    continue;
-                }
                 dstRect.set(dc * BG_TILE_PX, dr * BG_TILE_PX, (dc + 1) * BG_TILE_PX, (dr + 1) * BG_TILE_PX);
                 canvas.drawBitmap(b, null, dstRect, pix);
             }
         }
+        drawMountainOverlays(canvas, c0, r0);
         chunkCache.put(key, bmp);
         return bmp;
+    }
+
+    private int rockCountAround(int c, int r, int rad) {
+        int n = 0;
+        for (int rr = r - rad; rr <= r + rad; rr++) {
+            for (int cc = c - rad; cc <= c + rad; cc++) {
+                if (cc < 0 || rr < 0 || cc >= world.cols || rr >= world.rows) continue;
+                if (world.terrainCell(cc, rr) == World.ROCK) n++;
+            }
+        }
+        return n;
+    }
+
+    /** 把预渲染的大山/山脉素材烘焙进分块底图：只在生成缓存时贴图，不再每帧画山 */
+    private void drawMountainOverlays(Canvas canvas, int c0, int r0) {
+        // 大山素材宽 384/192、高 288/160 像素，覆盖多个格子；扩大锚点搜索范围保证跨块山体完整
+        for (int r = r0 - 1; r <= r0 + 12; r++) {
+            for (int c = c0 - 4; c <= c0 + 11; c++) {
+                if (r < 0 || c < 0 || r >= world.rows || c >= world.cols) continue;
+                if (world.terrainCell(c, r) != World.ROCK) continue;
+                float h = hash01(c * 23 + 7, r * 13 + 3);
+                float px = (c + 0.5f - c0) * BG_TILE_PX;
+                float base = (r + 1 - r0) * BG_TILE_PX;
+                if (h < 0.18f) {
+                    int n = rockCountAround(c, r, 4);
+                    if (n >= 18 && h < 0.045f) {
+                        Bitmap b = sprites.get("mountain_range_" + ((int) (h * 10000f) & 3));
+                        if (b != null) {
+                            dstRect.set(px - 192f, base + 8f - 288f, px + 192f, base + 8f);
+                            canvas.drawBitmap(b, null, dstRect, pix);
+                            continue;
+                        }
+                    } else if (n >= 3) {
+                        Bitmap b = sprites.get("mountain_massif_" + ((int) (h * 10000f) % 6));
+                        if (b != null) {
+                            dstRect.set(px - 96f, base + 6f - 160f, px + 96f, base + 6f);
+                            canvas.drawBitmap(b, null, dstRect, pix);
+                        }
+                    }
+                }
+                int n3 = rockCountAround(c, r, 1);
+                if (n3 <= 2 && h < 0.6f) {
+                    Bitmap b = sprites.get("mountain_ridge_" + ((int) (h * 10000f) & 3));
+                    if (b != null) {
+                        dstRect.set(px - 48f, base + 4f - 80f, px + 48f, base + 4f);
+                        canvas.drawBitmap(b, null, dstRect, pix);
+                    }
+                }
+            }
+        }
     }
 
     private void paintRoadTile(int c, int r) {
         if (world == null) return;
         byte ter = world.terrainCell(c, r);
         boolean hasRoad = game != null && game.onRoadCell((c + 0.5f) * World.TILE, (r + 0.5f) * World.TILE);
-        String name;
-        if (!hasRoad) {
-            name = "tile_grass_" + (Math.abs(c * 3 + r) % 5);
-        } else {
-            name = ter == World.BRIDGE ? ("tile_bridge_" + ((c + r) & 1)) : ("tile_dirt_" + ((c + r) & 1));
-        }
-        Bitmap b = sprites.get(name);
+        int v = (int) (hash01(c * 7 + 3, r * 13 + 5) * 100f);
+        Bitmap b = hasRoad ? roadBitmap(ter, v, c, r) : baseTerrainBitmap(ter, v, c, r);
         if (b == null) return;
         int cc = c / CHUNK_TILES, cr = r / CHUNK_TILES;
         Bitmap chunk = chunkBitmap(cc, cr);
@@ -589,13 +649,6 @@ public class GameView extends View {
         Canvas canvas = new Canvas(chunk);
         int lc = c - cc * CHUNK_TILES;
         int lr = r - cr * CHUNK_TILES;
-        if (!hasRoad) {
-            Bitmap base = sprites.get("tile_grass_" + (Math.abs(c * 3 + r) % 5));
-            if (base != null) {
-                dstRect.set(lc * BG_TILE_PX, lr * BG_TILE_PX, (lc + 1) * BG_TILE_PX, (lr + 1) * BG_TILE_PX);
-                canvas.drawBitmap(base, null, dstRect, pix);
-            }
-        }
         dstRect.set(lc * BG_TILE_PX, lr * BG_TILE_PX, (lc + 1) * BG_TILE_PX, (lr + 1) * BG_TILE_PX);
         canvas.drawBitmap(b, null, dstRect, pix);
     }
@@ -693,171 +746,70 @@ public class GameView extends View {
 
     // ================== 开始界面 ==================
     private void drawStartScreen(Canvas c) {
-        // 夜空渐变
-        fillPaint.setShader(new LinearGradient(0f, 0f, 0f, viewH,
-                0xFF050D18, 0xFF0C2338, Shader.TileMode.CLAMP));
-        fillPaint.setColor(0xFFFFFFFF);
-        c.drawRect(0f, 0f, viewW, viewH, fillPaint);
-        fillPaint.setShader(null);
-        // 极光般的淡绿/淡紫横带，增加纵深
-        for (int k = 0; k < 3; k++) {
-            float y = viewH * (0.18f + k * 0.07f) + (float) Math.sin(timeSec * 0.18f + k) * dp(8f);
-            fillPaint.setColor(0x0E7FE8B0);
-            c.drawRect(0f, y, viewW, y + dp(34f), fillPaint);
+        // 开始界面背景：一张离线预渲染的大图（夜空/极光/星月/层叠山脉/海面/城镇/僵尸/营火）
+        Bitmap bg = sprites.get("start_bg");
+        if (bg != null) {
+            float sc = Math.max(viewW / (float) bg.getWidth(), viewH / (float) bg.getHeight());
+            float w = bg.getWidth() * sc, h = bg.getHeight() * sc;
+            float left = (viewW - w) * 0.5f, top = (viewH - h) * 0.5f;
+            dstRect.set(left, top, left + w, top + h);
+            c.drawBitmap(bg, null, dstRect, pix);
+        } else {
+            c.drawColor(0xFF07121C);
         }
-        // 星空
-        for (int k = 0; k < 120; k++) {
-            float x = hash01(k * 13 + 1, 3) * viewW;
-            float y = hash01(k * 29 + 5, 7) * viewH * 0.62f;
-            float tw = 0.55f + 0.45f * (float) Math.sin(timeSec * 1.4f + k * 1.3f);
-            int a = (int) (50 + 160 * tw);
-            fillPaint.setColor((a << 24) | 0xFFF6EBC8);
-            float sz = (k % 11 == 0) ? dp(1.9f) : dp(1.1f);
-            c.drawRect(x, y, x + sz, y + sz, fillPaint);
-        }
-        // 月亮与月晕
-        fillPaint.setColor(0x18F2E8CC);
-        c.drawCircle(viewW * 0.80f, viewH * 0.20f, dp(86f), fillPaint);
-        fillPaint.setColor(0x22F2E8CC);
-        c.drawCircle(viewW * 0.80f, viewH * 0.20f, dp(58f), fillPaint);
-        fillPaint.setColor(0xFFF2E8CC);
-        c.drawCircle(viewW * 0.80f, viewH * 0.20f, dp(30f), fillPaint);
-        fillPaint.setColor(0xFFE2D6B8);
-        c.drawCircle(viewW * 0.80f + dp(9f), viewH * 0.20f - dp(4f), dp(24f), fillPaint);
-        fillPaint.setColor(0xFFF2E8CC);
-        c.drawCircle(viewW * 0.80f - dp(5f), viewH * 0.20f + dp(4f), dp(23f), fillPaint);
-        // 远山（多层不规则轮廓）
-        drawStartRidge(c, 0.56f, 0.10f, 0xFF122436, 11, 0.055f);
-        drawStartRidge(c, 0.63f, 0.075f, 0xFF17313F, 13, 0.041f);
-        drawStartRidge(c, 0.70f, 0.06f, 0xFF1C3B40, 9, 0.031f);
-        // 海面/地面
-        fillPaint.setColor(0xFF0C202C);
-        c.drawRect(0f, viewH * 0.70f, viewW, viewH, fillPaint);
-        fillPaint.setColor(0xFF102C28);
-        c.drawRect(0f, viewH * 0.76f, viewW, viewH, fillPaint);
-        // 水面反光
-        for (int k = 0; k < 26; k++) {
-            float y = viewH * 0.705f + k * dp(2.4f);
-            float x = hash01(k * 17 + 3, 19) * viewW;
-            fillPaint.setColor(0x166FD8D0);
-            c.drawRect(x, y, x + dp(28f + hash01(k, 23) * 60f), y + dp(1.1f), fillPaint);
-        }
-        // 前景山坡
-        Path hill = new Path();
-        hill.moveTo(0f, viewH);
-        hill.lineTo(0f, viewH * 0.78f);
-        hill.quadTo(viewW * 0.18f, viewH * 0.70f, viewW * 0.36f, viewH * 0.79f);
-        hill.quadTo(viewW * 0.58f, viewH * 0.88f, viewW * 0.74f, viewH * 0.79f);
-        hill.quadTo(viewW * 0.88f, viewH * 0.72f, viewW, viewH * 0.82f);
-        hill.lineTo(viewW, viewH);
-        hill.close();
-        fillPaint.setColor(0xFF0A1A16);
-        c.drawPath(hill, fillPaint);
-        // 暖色营火/窗口光晕
-        float flicker = 0.75f + 0.25f * (float) Math.sin(timeSec * 5f);
-        fillPaint.setColor(((int) (26 * flicker) << 24) | 0xFFB040);
-        c.drawCircle(viewW * 0.24f, viewH * 0.715f, dp(74f) * flicker, fillPaint);
-        // 场景：主城、房屋、树林、士兵、僵尸
-        drawPortraitSprite(c, "tree_big", viewW * 0.055f, viewH * 0.71f, dp(78), dp(104));
-        drawPortraitSprite(c, "house", viewW * 0.125f, viewH * 0.735f, dp(90), dp(78));
-        drawPortraitSprite(c, "townhall", viewW * 0.235f, viewH * 0.665f, dp(174), dp(146));
-        drawPortraitSprite(c, "academy", viewW * 0.335f, viewH * 0.755f, dp(88), dp(74));
-        drawPortraitSprite(c, "tree_big", viewW * 0.405f, viewH * 0.73f, dp(68), dp(92));
-        drawPortraitSprite(c, "farm", viewW * 0.47f, viewH * 0.79f, dp(78), dp(54));
-        drawPortraitSprite(c, "soldier_e0_stone_v0_a", viewW * 0.57f, viewH * 0.76f, dp(52), dp(74));
-        drawPortraitSprite(c, "zombie_brute_v0", viewW * 0.86f, viewH * 0.70f, dp(86), dp(114));
-        drawPortraitSprite(c, "zombie_walker_v0_a", viewW * 0.74f, viewH * 0.75f, dp(52), dp(80));
-        drawPortraitSprite(c, "zombie_runner_v0_a", viewW * 0.93f, viewH * 0.79f, dp(48), dp(72));
-        // 飘散火星
-        for (int k = 0; k < 18; k++) {
-            float p = (timeSec * 0.16f + hash01(k * 7 + 1, 31)) % 1f;
-            float x = viewW * 0.24f + (hash01(k * 13, 37) - 0.5f) * dp(140f);
-            float y = viewH * 0.72f - p * dp(110f);
-            int a = (int) ((1f - p) * 150f);
-            fillPaint.setColor((a << 24) | 0xFFD060);
-            float sz = dp(1.2f + hash01(k, 41) * 1.6f);
-            c.drawCircle(x, y, sz, fillPaint);
-        }
-        // 标题区域
+        // 轻量动态氛围：雾和火星，用预渲染的可平铺贴图滚动，不再逐帧画大量几何
+        drawTiledOverlay(c, "fx_fog", timeSec * 9f, timeSec * 4f, dp(210f), 85);
+        drawTiledOverlay(c, "fx_ember", timeSec * 6f, -timeSec * 16f, dp(170f), 150);
+        // 标题
         float cx = viewW * 0.5f;
-        textPaint.setTypeface(boldFace);
         textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTypeface(boldFace);
         textPaint.setShadowLayer(dp(4f), 0f, dp(4f), 0xDD000000);
         textPaint.setTextSize(dp(Math.min(46f, viewW * 0.052f)));
         textPaint.setColor(0xFFFFD76A);
-        c.drawText("僵尸与帝国", cx, viewH * 0.30f, textPaint);
-        // 标题下装饰线
+        c.drawText("僵尸与帝国", cx, viewH * 0.25f, textPaint);
         strokePaint.setColor(0x99FFD76A);
         strokePaint.setStrokeWidth(dp(1.2f));
-        c.drawLine(cx - dp(120f), viewH * 0.34f, cx - dp(16f), viewH * 0.34f, strokePaint);
-        c.drawLine(cx + dp(16f), viewH * 0.34f, cx + dp(120f), viewH * 0.34f, strokePaint);
+        c.drawLine(cx - dp(120f), viewH * 0.29f, cx - dp(16f), viewH * 0.29f, strokePaint);
+        c.drawLine(cx + dp(16f), viewH * 0.29f, cx + dp(120f), viewH * 0.29f, strokePaint);
         fillPaint.setColor(0xFFFFD76A);
-        c.drawCircle(cx, viewH * 0.34f, dp(2.2f), fillPaint);
+        c.drawCircle(cx, viewH * 0.29f, dp(2.2f), fillPaint);
         textPaint.setShadowLayer(dp(1.6f), 0f, dp(1.6f), 0xAA000000);
         textPaint.setTextSize(dp(12f));
         textPaint.setColor(0xFFD9E4EE);
-        c.drawText("沙盒文明模拟 · 从旧石器到铁器 · 与僵尸争夺大陆", cx, viewH * 0.385f, textPaint);
+        c.drawText("沙盒文明模拟 · 从旧石器到铁器 · 与僵尸争夺大陆", cx, viewH * 0.335f, textPaint);
         textPaint.clearShadowLayer();
         // 按钮
         float bw = dp(238), bh = dp(46), gap = dp(12);
         if (saveAvailable) {
-            float top = viewH * 0.47f;
+            float top = viewH * 0.43f;
             startContinueRect.set(cx - bw * 0.5f, top, cx + bw * 0.5f, top + bh);
             startNewRect.set(cx - bw * 0.5f, top + bh + gap, cx + bw * 0.5f, top + 2 * bh + gap);
             drawStartButton(c, startContinueRect, "继续游戏", true);
             drawStartButton(c, startNewRect, "新的世界", false);
         } else {
-            float top = viewH * 0.50f;
+            float top = viewH * 0.46f;
             startContinueRect.setEmpty();
             startNewRect.set(cx - bw * 0.5f, top, cx + bw * 0.5f, top + bh);
             drawStartButton(c, startNewRect, "开始游戏", true);
         }
     }
 
-    /** 不规则远山轮廓（非方格） */
-    private void drawStartRidge(Canvas c, float baseY, float amp, int color, int peaks, float step) {
-        Path p = new Path();
-        p.moveTo(0f, viewH);
-        p.lineTo(0f, viewH * baseY);
-        for (int i = 0; i <= peaks; i++) {
-            float t = i / (float) peaks;
-            float x = t * viewW;
-            float y = viewH * (baseY - hash01(i * 17 + 3, 59) * amp * (0.55f + 0.45f * (float) Math.sin(t * 3.14f)));
-            p.lineTo(x, y);
-            if (i < peaks) {
-                float x2 = x + viewW / peaks * 0.5f;
-                float y2 = viewH * (baseY - amp * step * (0.35f + hash01(i * 29, 61) * 0.6f));
-                p.lineTo(x2, y2);
-            }
-        }
-        p.lineTo(viewW, viewH);
-        p.close();
-        fillPaint.setColor(color);
-        c.drawPath(p, fillPaint);
-    }
-
     private void drawStartButton(Canvas c, RectF r, String label, boolean primary) {
-        // 底部投影
-        fillPaint.setColor(0x66000000);
-        c.drawRoundRect(new RectF(r.left, r.top + dp(3f), r.right, r.bottom + dp(3f)), dp(14), dp(14), fillPaint);
-        if (primary) {
-            fillPaint.setShader(new LinearGradient(0f, r.top, 0f, r.bottom, 0xFF3C6B4C, 0xFF234534, Shader.TileMode.CLAMP));
-            fillPaint.setColor(0xFFFFFFFF);
-            c.drawRoundRect(r, dp(14), dp(14), fillPaint);
-            fillPaint.setShader(null);
+        Bitmap b = sprites.get(primary ? "ui_btn_gold" : "ui_btn_dark");
+        if (b != null) {
+            dstRect.set(r.left, r.top + dp(3f), r.right, r.bottom + dp(3f));
+            fillPaint.setColor(0x66000000);
+            c.drawRoundRect(dstRect, dp(14), dp(14), fillPaint);
+            dstRect.set(r);
+            c.drawBitmap(b, null, dstRect, pix);
         } else {
-            fillPaint.setShader(new LinearGradient(0f, r.top, 0f, r.bottom, 0xE61E3244, 0xE60E1B28, Shader.TileMode.CLAMP));
-            fillPaint.setColor(0xFFFFFFFF);
-            c.drawRoundRect(r, dp(14), dp(14), fillPaint);
-            fillPaint.setShader(null);
+            fillPaint.setColor(primary ? 0xE62F4A3A : 0xB01B2B3A);
+            c.drawRoundRect(r, dp(12), dp(12), fillPaint);
+            strokePaint.setColor(primary ? 0xFFFFD76A : 0x88506A80);
+            strokePaint.setStrokeWidth(dp(1.6f));
+            c.drawRoundRect(r, dp(12), dp(12), strokePaint);
         }
-        // 顶部高光
-        fillPaint.setColor(0x14FFFFFF);
-        c.drawRoundRect(new RectF(r.left + dp(3f), r.top + dp(2f), r.right - dp(3f), r.top + dp(17f)),
-                dp(11), dp(11), fillPaint);
-        strokePaint.setColor(primary ? 0xFFFFD76A : 0x88506A80);
-        strokePaint.setStrokeWidth(dp(primary ? 1.8f : 1.3f));
-        c.drawRoundRect(r, dp(14), dp(14), strokePaint);
         textPaint.setTypeface(boldFace);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTextSize(dp(15.5f));
@@ -896,7 +848,6 @@ public class GameView extends View {
             }
         }
         c.restore();
-        drawMountains(c);
         drawWaterShimmer(c);
         drawHexZone(c);
         drawDecals(c);
@@ -906,139 +857,6 @@ public class GameView extends View {
         drawParticles(c);
         drawFloatTexts(c);
         c.restore();
-    }
-
-    /** 近景群山：跨格不规则山峰（后山、亮暗坡面、雪脊、岩层裂缝、山脚松林），拒绝方格灰墙 */
-    private void drawMountains(Canvas c) {
-        if (world == null) return;
-        float tilePx = World.TILE * ppu;
-        if (tilePx < 5f) return; // 缩到全图时用概览
-        float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
-        int c0 = Math.max(0, (int) Math.floor((camX - halfW) / World.TILE) - 2);
-        int c1 = Math.min(world.cols - 1, (int) Math.floor((camX + halfW) / World.TILE) + 2);
-        int r0 = Math.max(0, (int) Math.floor((camY - halfH) / World.TILE) - 3);
-        int r1 = Math.min(world.rows - 1, (int) Math.floor((camY + halfH) / World.TILE) + 1);
-        for (int r = r0; r <= r1; r++) {
-            for (int col = c0; col <= c1; col++) {
-                if (world.terrainCell(col, r) != World.ROCK) continue;
-                float h1 = hash01(col * 13 + 5, r * 17 + 3);
-                float h2 = hash01(col * 7 + 1, r * 11 + 9);
-                float h3 = hash01(col * 19 + 7, r * 5 + 2);
-                float pk = hash01(col * 31 + 7, r * 23 + 11);
-                float cx = sx((col + 0.5f) * World.TILE + (h1 - 0.5f) * 10f);
-                float baseY = sy((r + 1) * World.TILE + 1f);
-                // 山脚整片岩基，把相邻山体连成山脉
-                fillPoly(c, new float[]{
-                        cx - tilePx * 1.05f, baseY + 1f,
-                        cx - tilePx * 0.80f, baseY - tilePx * (0.28f + h2 * 0.12f),
-                        cx - tilePx * 0.20f, baseY - tilePx * 0.40f,
-                        cx + tilePx * 0.35f, baseY - tilePx * 0.34f,
-                        cx + tilePx * 0.86f, baseY - tilePx * (0.25f + h3 * 0.12f),
-                        cx + tilePx * 1.05f, baseY + 1f}, 0xFF3C4C52);
-                boolean tall = pk > 0.52f;
-                float height = tilePx * (tall ? (1.75f + h2 * 1.35f) : (0.50f + h1 * 0.55f));
-                float halfBase = tilePx * (tall ? (1.15f + h3 * 0.85f) : (0.95f + h3 * 0.55f));
-                float apexX = cx + (h3 - 0.5f) * tilePx * 0.55f;
-                float topY = baseY - height;
-                float ridgeX = apexX + (h1 - 0.5f) * tilePx * 0.28f;
-                float kinkL = topY + height * (0.30f + h1 * 0.10f);
-                float kinkR = topY + height * (0.26f + h2 * 0.12f);
-                // 后山（更暗、更矮，增加纵深）
-                fillPoly(c, new float[]{
-                        apexX + (h2 - 0.5f) * tilePx * 0.9f, topY + height * 0.10f,
-                        apexX + halfBase * 1.18f, baseY,
-                        apexX - halfBase * 1.05f, baseY}, 0xFF31434A);
-                // 山体左亮面
-                fillPoly(c, new float[]{
-                        apexX, topY,
-                        apexX - halfBase * 0.38f, kinkL,
-                        apexX - halfBase * 0.82f, baseY,
-                        ridgeX, baseY,
-                        apexX - halfBase * 0.05f, topY + height * 0.55f}, 0xFF7C8C8C);
-                // 山体右暗面
-                fillPoly(c, new float[]{
-                        apexX, topY,
-                        apexX + halfBase * 0.34f, kinkR,
-                        apexX + halfBase * 0.86f, baseY,
-                        ridgeX, baseY,
-                        apexX + halfBase * 0.05f, topY + height * 0.55f}, 0xFF4C5E64);
-                // 山脊亮线
-                fillPoly(c, new float[]{
-                        apexX, topY,
-                        ridgeX + tilePx * 0.06f, baseY,
-                        ridgeX - tilePx * 0.07f, baseY,
-                        apexX - tilePx * 0.04f, topY + height * 0.35f}, 0xFF9AA9A5);
-                if (tall && pk > 0.63f) {
-                    // 雪顶（不规则锯齿下沿，只覆盖很高的山尖）
-                    float sl = 0.55f, sr = 0.50f;
-                    float snowLx = apexX + (apexX - halfBase * 0.38f - apexX) * sl;
-                    float snowLy = topY + (kinkL - topY) * sl;
-                    float snowRx = apexX + (apexX + halfBase * 0.34f - apexX) * sr;
-                    float snowRy = topY + (kinkR - topY) * sr;
-                    fillPoly(c, new float[]{
-                            apexX, topY,
-                            snowLx, snowLy,
-                            apexX - halfBase * 0.15f, topY + height * 0.17f,
-                            apexX - halfBase * 0.04f, topY + height * 0.14f,
-                            apexX + halfBase * 0.04f, topY + height * 0.19f,
-                            apexX + halfBase * 0.13f, topY + height * 0.15f,
-                            snowRx, snowRy}, 0xFFDDE7E1);
-                    fillPoly(c, new float[]{
-                            apexX, topY,
-                            snowRx, snowRy,
-                            apexX + halfBase * 0.13f, topY + height * 0.15f,
-                            apexX + halfBase * 0.04f, topY + height * 0.19f,
-                            apexX + halfBase * 0.01f, topY + height * 0.22f}, 0xFFC5D2CE);
-                }
-                if (tall) {
-                    // 岩层横纹
-                    strokePaint.setColor(0x70404F55);
-                    strokePaint.setStrokeWidth(Math.max(1f, tilePx * 0.035f));
-                    for (int k = 1; k <= 3; k++) {
-                        float t = 0.30f + k * 0.16f;
-                        float ly = topY + height * t;
-                        float lx = apexX + halfBase * 0.75f * t;
-                        float rx = ridgeX + tilePx * 0.03f;
-                        c.drawLine(rx, ly, lx, ly + tilePx * 0.07f, strokePaint);
-                    }
-                    // 竖向裂缝
-                    strokePaint.setColor(0x80404F55);
-                    c.drawLine(apexX + halfBase * 0.08f, topY + height * 0.34f,
-                            apexX + halfBase * 0.20f, baseY - tilePx * 0.15f, strokePaint);
-                }
-                // 山脚松林剪影
-                if (pk > 0.18f && pk < 0.72f) {
-                    int trees = 1 + (int) (h1 * 3f);
-                    for (int k = 0; k < trees; k++) {
-                        float th = tilePx * (0.26f + hash01(col * 17 + k, r * 29 + k) * 0.24f);
-                        float tx = cx + (hash01(col * 41 + k * 7, r * 13 + 3) - 0.5f) * tilePx * 1.25f;
-                        float ty = baseY - th;
-                        fillPoly(c, new float[]{
-                                tx, ty,
-                                tx + th * 0.42f, baseY - th * 0.05f,
-                                tx - th * 0.42f, baseY - th * 0.05f}, 0xFF1F3629);
-                        fillPoly(c, new float[]{
-                                tx, ty + th * 0.22f,
-                                tx + th * 0.52f, baseY,
-                                tx - th * 0.52f, baseY}, 0xFF284534);
-                    }
-                }
-                // 山脚投影
-                fillPaint.setColor(0x44212D30);
-                dstRect.set(cx - tilePx * 0.95f, baseY - tilePx * 0.10f,
-                        cx + tilePx * 0.95f, baseY + tilePx * 0.10f);
-                c.drawOval(dstRect, fillPaint);
-            }
-        }
-    }
-
-    private void fillPoly(Canvas c, float[] pts, int color) {
-        fillPaint.setColor(color);
-        hexPath.reset();
-        hexPath.moveTo(pts[0], pts[1]);
-        for (int i = 2; i + 1 < pts.length; i += 2) hexPath.lineTo(pts[i], pts[i + 1]);
-        hexPath.close();
-        c.drawPath(hexPath, fillPaint);
     }
 
     // ================== 昼夜与自然现象 ==================
@@ -1091,16 +909,8 @@ public class GameView extends View {
         }
         int wk = game.weatherKind;
         if (wk == Game.WEATHER_RAIN || wk == Game.WEATHER_STORM) {
-            int drops = wk == Game.WEATHER_STORM ? 120 : 55;
-            strokePaint.setColor(wk == Game.WEATHER_STORM ? 0x88A9C6E0 : 0x66BFD9EE);
-            strokePaint.setStrokeWidth(dp(1f));
-            for (int k = 0; k < drops; k++) {
-                float x = hash01(k * 17 + 5, 23) * (viewW + 120f) - 60f;
-                float speed = 260f + hash01(k * 7 + 2, 31) * 180f;
-                float y = ((hash01(k * 23 + 9, 37) * (viewH + 80f)) + timeSec * speed) % (viewH + 80f) - 40f;
-                float len = dp(9f) + hash01(k, 41) * dp(7f);
-                c.drawLine(x, y, x - len * 0.35f, y + len, strokePaint);
-            }
+            drawTiledOverlay(c, "fx_rain", timeSec * 58f, timeSec * (wk == Game.WEATHER_STORM ? 250f : 155f),
+                    dp(150f), wk == Game.WEATHER_STORM ? 205 : 145);
             if (wk == Game.WEATHER_STORM) {
                 int tick = (int) (timeSec * 1.6f);
                 if (hash01(tick * 7 + 1, 53) < 0.32f) {
@@ -1110,118 +920,76 @@ public class GameView extends View {
                 }
             }
         } else if (wk == Game.WEATHER_FOG) {
-            fillPaint.setColor(0x38C8D2DA);
+            fillPaint.setColor(0x30C8D2DA);
             c.drawRect(0f, 0f, viewW, viewH, fillPaint);
-            for (int k = 0; k < 5; k++) {
-                float y = ((hash01(k * 11 + 3, 59) * viewH) + timeSec * 6f) % viewH;
-                fillPaint.setColor(0x1EFFFFFF);
-                c.drawRect(0f, y, viewW, y + dp(26f), fillPaint);
-            }
+            drawTiledOverlay(c, "fx_fog", timeSec * 8f, timeSec * 3f, dp(220f), 125);
         } else if (wk == Game.WEATHER_WIND) {
-            strokePaint.setColor(0x55E8F2F8);
-            strokePaint.setStrokeWidth(dp(1f));
-            for (int k = 0; k < 16; k++) {
-                float x = ((hash01(k * 13 + 2, 61) * (viewW + 180f)) + timeSec * (140f + k * 6f)) % (viewW + 180f) - 160f;
-                float y = hash01(k * 19 + 7, 67) * viewH;
-                float len = dp(18f) + hash01(k, 71) * dp(22f);
-                c.drawLine(x, y, x + len, y - dp(2.5f), strokePaint);
-            }
+            drawTiledOverlay(c, "fx_wind", timeSec * 85f, 0f, dp(180f), 145);
         }
         drawCrisisVisuals(c);
     }
 
-    /** 四种危机各自的专属视觉特效：寒潮飘雪结霜 / 洪水暴雨涨水 / 旱灾热浪龟裂 / 尸潮红色警报 */
+    /** 把可平铺特效贴图铺满屏幕；滚动偏移由素材整体移动完成，不再每帧画大量线条/圆点 */
+    private void drawTiledOverlay(Canvas c, String name, float ox, float oy, float tilePx, int alpha) {
+        Bitmap b = sprites.get(name);
+        if (b == null) return;
+        int t = Math.max(1, (int) tilePx);
+        int startX = (int) (-ox % t);
+        if (startX > 0) startX -= t;
+        int startY = (int) (-oy % t);
+        if (startY > 0) startY -= t;
+        iconPaint.setAlpha(alpha);
+        for (int y = startY; y < viewH; y += t) {
+            for (int x = startX; x < viewW; x += t) {
+                dstRect.set(x, y, x + t, y + t);
+                c.drawBitmap(b, null, dstRect, iconPaint);
+            }
+        }
+        iconPaint.setAlpha(255);
+    }
+
+    private void drawFullscreenOverlay(Canvas c, String name, int alpha) {
+        Bitmap b = sprites.get(name);
+        if (b == null) return;
+        iconPaint.setAlpha(alpha);
+        dstRect.set(0f, 0f, viewW, viewH);
+        c.drawBitmap(b, null, dstRect, iconPaint);
+        iconPaint.setAlpha(255);
+    }
+
+    /** 四种危机各自的专属视觉特效（预渲染特效贴图叠加） */
     private void drawCrisisVisuals(Canvas c) {
         if (game == null || game.crisisKind == Game.CRISIS_NONE) return;
         float pulse = 0.5f + 0.5f * (float) Math.sin(timeSec * 3.2f);
         if (game.crisisKind == Game.CRISIS_COLD) {
             fillPaint.setColor(0x241E5A8C);
             c.drawRect(0f, 0f, viewW, viewH, fillPaint);
-            // 屏幕边缘结霜
-            fillPaint.setColor((int) (30 + 30 * pulse) << 24 | 0xDDEEFF);
-            c.drawRect(0f, 0f, viewW, dp(26f), fillPaint);
-            c.drawRect(0f, viewH - dp(26f), viewW, viewH, fillPaint);
-            c.drawRect(0f, 0f, dp(26f), viewH, fillPaint);
-            c.drawRect(viewW - dp(26f), 0f, viewW, viewH, fillPaint);
-            // 飘雪
-            fillPaint.setColor(0xD8F2FAFF);
-            for (int k = 0; k < 90; k++) {
-                float x = (hash01(k * 17 + 3, 71) * (viewW + 120f)
-                        + timeSec * (18f + hash01(k, 73) * 28f)) % (viewW + 120f) - 60f;
-                float y = (hash01(k * 23 + 5, 79) * (viewH + 80f)
-                        + timeSec * (34f + hash01(k * 3, 83) * 42f)) % (viewH + 80f) - 40f;
-                float sz = dp(1.4f) + hash01(k * 7, 89) * dp(2.2f);
-                c.drawCircle(x, y, sz, fillPaint);
-            }
+            drawTiledOverlay(c, "fx_snow", timeSec * 19f, timeSec * 42f, dp(175f), 225);
+            drawFullscreenOverlay(c, "fx_frost", (int) (120 + 80 * pulse));
         } else if (game.crisisKind == Game.CRISIS_FLOOD) {
             fillPaint.setColor(0x2A16354F);
             c.drawRect(0f, 0f, viewW, viewH, fillPaint);
-            // 暴雨
-            strokePaint.setColor(0x99B8D4EA);
-            strokePaint.setStrokeWidth(dp(1.1f));
-            for (int k = 0; k < 150; k++) {
-                float x = hash01(k * 13 + 7, 97) * (viewW + 140f) - 70f;
-                float y = (hash01(k * 29 + 9, 101) * (viewH + 100f) + timeSec * (330f + hash01(k, 103) * 150f))
-                        % (viewH + 100f) - 50f;
-                float len = dp(10f) + hash01(k * 5, 107) * dp(9f);
-                c.drawLine(x, y, x - len * 0.4f, y + len, strokePaint);
-            }
-            // 上涨的浑浊水面与泥泞
-            int rise = (int) (viewH * (0.055f + 0.02f * pulse));
+            drawTiledOverlay(c, "fx_rain", timeSec * 70f, timeSec * 330f, dp(150f), 220);
+            drawTiledOverlay(c, "fx_flood", timeSec * 12f, timeSec * 22f, dp(200f), 150);
+            int rise = (int) (viewH * (0.045f + 0.018f * pulse));
             fillPaint.setColor(0x553B6A7A);
             c.drawRect(0f, viewH - rise, viewW, viewH, fillPaint);
-            for (int k = 0; k < 14; k++) {
-                float y = viewH - rise - dp(4f) + (float) Math.sin(timeSec * 2f + k * 1.7f) * dp(2f);
-                float x = hash01(k * 11, 109) * viewW;
-                fillPaint.setColor(0x33D8F0F2);
-                c.drawRect(x, y, x + dp(40f + hash01(k, 113) * 60f), y + dp(2f), fillPaint);
-            }
         } else if (game.crisisKind == Game.CRISIS_DROUGHT) {
             fillPaint.setColor(0x2A8A5A16);
             c.drawRect(0f, 0f, viewW, viewH, fillPaint);
-            // 热浪
-            strokePaint.setColor((int) (35 + 25 * pulse) << 24 | 0xFFD070);
-            strokePaint.setStrokeWidth(dp(1.4f));
-            for (int k = 0; k < 10; k++) {
-                float y = viewH * (0.12f + k * 0.085f) + (float) Math.sin(timeSec * 1.7f + k) * dp(5f);
-                c.drawLine(0f, y, viewW, y + (float) Math.sin(timeSec * 1.1f + k * 0.8f) * dp(8f), strokePaint);
-            }
-            // 龟裂的地面
-            strokePaint.setColor(0x663A2410);
-            strokePaint.setStrokeWidth(dp(1.1f));
-            for (int k = 0; k < 16; k++) {
-                float x = hash01(k * 19 + 3, 127) * viewW;
-                float y = hash01(k * 31 + 7, 131) * viewH;
-                float a = hash01(k * 11, 137) * 6.28f;
-                float len = dp(26f) + hash01(k * 7, 139) * dp(46f);
-                c.drawLine(x, y, x + (float) Math.cos(a) * len, y + (float) Math.sin(a) * len, strokePaint);
-                c.drawLine(x + (float) Math.cos(a) * len * 0.5f, y + (float) Math.sin(a) * len * 0.5f,
-                        x + (float) Math.cos(a + 1.1f) * len * 0.45f, y + (float) Math.sin(a + 1.1f) * len * 0.45f, strokePaint);
-            }
-            // 毒辣的太阳光晕
+            drawTiledOverlay(c, "fx_heat", timeSec * 7f, timeSec * 3f, dp(180f), 190);
+            drawTiledOverlay(c, "fx_crack", timeSec * 2f, timeSec * 2f, dp(210f), 90);
             fillPaint.setColor((int) (24 + 18 * pulse) << 24 | 0xFFE080);
             c.drawCircle(viewW * 0.82f, viewH * 0.16f, Math.min(viewW, viewH) * 0.20f, fillPaint);
         } else if (game.crisisKind == Game.CRISIS_HORDE) {
-            int a = (int) (18 + 28 * pulse);
-            fillPaint.setColor((a << 24) | 0xAA1010);
+            fillPaint.setColor(((int) (18 + 28 * pulse) << 24) | 0xAA1010);
             c.drawRect(0f, 0f, viewW, viewH, fillPaint);
-            // 红色警报边框与条纹
-            fillPaint.setColor(((int) (60 + 70 * pulse) << 24) | 0xFF2A1A);
-            c.drawRect(0f, 0f, viewW, dp(5f), fillPaint);
-            c.drawRect(0f, viewH - dp(5f), viewW, viewH, fillPaint);
-            c.drawRect(0f, 0f, dp(5f), viewH, fillPaint);
-            c.drawRect(viewW - dp(5f), 0f, viewW, viewH, fillPaint);
-            strokePaint.setColor((int) (55 + 60 * pulse) << 24 | 0xFF6050);
-            strokePaint.setStrokeWidth(dp(1.4f));
-            for (int k = 0; k < 9; k++) {
-                float y = viewH * (0.18f + k * 0.08f);
-                float x = viewW - ((timeSec * 120f + k * 90f) % (viewW + 240f)) + 120f;
-                c.drawLine(x, y, x + dp(70f), y, strokePaint);
-            }
+            drawFullscreenOverlay(c, "fx_horde", (int) (125 + 80 * pulse));
         }
     }
 
     private void drawWaterShimmer(Canvas c) {
+        if (ppu * World.TILE < 4f) return; // 远景用概览图，波光贴图开销降到零
         // 波光固定在世界网格上、缓慢明暗，不再每秒随机换位置（旧版像满屏乱跳的白色小横线）
         float halfW = viewW * 0.5f / ppu, halfH = viewH * 0.5f / ppu;
         int c0 = (int) Math.floor((camX - halfW) / 96f), c1 = (int) Math.floor((camX + halfW) / 96f);
@@ -2088,7 +1856,7 @@ public class GameView extends View {
                     + "每 24 分钟一个昼夜 · 旧石器→铁器\n"
                     + "士兵守兵营/市政厅，不设集结点\n"
                     + "危机不会永久失败，建筑可重建\n"
-                    + "全部像素素材手绘\n"
+                    + "高清离线素材 + 预渲染山脉/特效\n"
                     + "github.com/zqy520150/-";
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setTextSize(dp(9.5f));
@@ -2135,8 +1903,14 @@ public class GameView extends View {
     }
 
     private void drawFlatBtn(Canvas c, RectF r, String label, int bg, int color) {
-        fillPaint.setColor(bg);
-        c.drawRoundRect(r, dp(8), dp(8), fillPaint);
+        Bitmap b = sprites.get("ui_btn_dark");
+        if (b != null) {
+            dstRect.set(r);
+            c.drawBitmap(b, null, dstRect, pix);
+        } else {
+            fillPaint.setColor(bg);
+            c.drawRoundRect(r, dp(8), dp(8), fillPaint);
+        }
         textPaint.setTypeface(boldFace);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTextSize(dp(11.5f));
