@@ -3635,6 +3635,13 @@ def main():
     except Exception as _e:
         print("nature art generation skipped:", _e)
 
+    # 高分辨率生物建模 + 建筑（覆盖同名 PNG，更多像素）
+    try:
+        import art_hi
+        art_hi.main()
+    except Exception as _e:
+        print("art_hi generation skipped:", _e)
+
     # 预览：把所有素材按类别贴到一张大图上，放大 3 倍方便检查
     scale = 3
     pad = 8

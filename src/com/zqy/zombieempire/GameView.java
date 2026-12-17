@@ -99,6 +99,7 @@ public class GameView extends View {
     private BitmapShader[] seaShaderA, seaShaderB;
     private final Matrix shaderMatrix = new Matrix();
     private final Paint filteredPix = new Paint();
+    private final Paint spritePix = new Paint();
     private final Paint seaPaintA = new Paint();
     private final Paint seaPaintB = new Paint();
     private final Paint flowPaint = new Paint();
@@ -307,12 +308,11 @@ public class GameView extends View {
     private static final int C_WOOD = 0xFFE8D3A8;
     private static final int C_FOOD = 0xFFF2B57A;
     private static final String ANNOUNCEMENT =
-            "v0.12.1 更新：\n"
-            + "1. 修复缩放卡顿：取消分块缓存切换时的整批清空重建，改为把中等缩放画面一次性预渲染成整图陆地层常驻内存（12px/格，透明海面），缩放时只做整图缩放绘制，不再逐帧重建分块。\n"
-            + "2. 海面重做：8 帧 640px 无缝波浪贴图，叠加平滑水深渐变与动态波浪着色器，深浅水过渡、波光与岸边浪花更自然。\n"
-            + "3. 河流重做：按高程和汇水量模拟树枝状水系，河流顺地势流入大海，低洼处形成湖泊；河道按距离场画成连续弯曲、上游细下游宽的河流，流纹沿流向流动，入海口不再拖着一条河岸进海。\n"
-            + "4. 山脉重做：整张地图只保留一条连绵大山脉，多张 512×384 高清山体首尾重叠成一座大山；山体不透明范围与 8 子格/格精细碰撞一致，生物不能进山。\n"
-            + "5. 远景 LOD 延后：概览只在每格 6px 以下才启用；测试 228 项全部通过。";
+            "v0.13.0 更新：\n"
+            + "1. 生物建模重做：村民/士兵/科研人员/猎人/僵尸/动物全部换成高分辨率像素建模（更细致的身体、衣物、武器、面部与行走帧），贴图平滑缩放。\n"
+            + "2. 建筑重做：市政厅/箭塔/兵营/民居/农田/伐木场/采石场/拒马/火盆/牧场/猎人小屋/码头/学宫/帆船/僵尸图腾全部重画为高分辨率建筑（屋顶/墙体/门窗/烟囱/瓦片/阴影），宽高比与碰撞范围一致；废墟也从新建筑生成。\n"
+            + "3. 性能：实体贴图改为双线性过滤，高分辨率素材在任意缩放都清晰平滑；海面/河流/山脉/缩放优化保持不变。\n"
+            + "4. 测试 228 项全部通过。";
 
     public GameView(Context context) {
         super(context);
@@ -322,6 +322,7 @@ public class GameView extends View {
         } catch (Throwable ignored) {}
         pix.setFilterBitmap(false); pix.setAntiAlias(false);
         filteredPix.setFilterBitmap(true); filteredPix.setAntiAlias(false); filteredPix.setDither(true);
+        spritePix.setFilterBitmap(true); spritePix.setAntiAlias(false);
         chunkFilterPaint.setFilterBitmap(true); chunkFilterPaint.setAntiAlias(false);
         seaPaintA.setFilterBitmap(true); seaPaintA.setAntiAlias(false); seaPaintA.setDither(true);
         seaPaintB.setFilterBitmap(true); seaPaintB.setAntiAlias(false); seaPaintB.setDither(true);
@@ -2149,20 +2150,20 @@ public class GameView extends View {
             any = true;
             if (p.kind == Game.NEST_SPAWN) {
                 drawShadow(c, p.x, p.y, 68f);
-                drawSpriteH(c, "graveyard", p.x, p.y, 70f, 1, pix);
+                drawSpriteH(c, "graveyard", p.x, p.y, 70f, 1, spritePix);
                 if (p.hitFlash > 0f) drawSpriteH(c, "graveyard", p.x, p.y, 70f, 1, flashPix);
                 if (p.hp < p.maxHp - 0.01f) drawHealthBar(c, p.x, p.y - 78f, 30f, p.hp / p.maxHp);
             } else {
                 // 骨塔（守卫）与骨图腾（升级）分工不同
                 drawShadow(c, p.x, p.y, 22f);
-                drawSpriteH(c, "zombie_totem", p.x, p.y, p.kind == Game.NEST_GUARD ? 46f : 40f, 1, pix);
+                drawSpriteH(c, "zombie_totem", p.x, p.y, p.kind == Game.NEST_GUARD ? 46f : 40f, 1, spritePix);
                 if (p.hitFlash > 0f) drawSpriteH(c, "zombie_totem", p.x, p.y, 42f, 1, flashPix);
                 if (p.hp < p.maxHp - 0.01f) drawHealthBar(c, p.x, p.y - 48f, 22f, p.hp / p.maxHp);
             }
         }
         if (!any) {
             drawShadow(c, px, py, 68f);
-            drawSpriteH(c, "graveyard", px, py, 70f, 1, pix);
+            drawSpriteH(c, "graveyard", px, py, 70f, 1, spritePix);
         }
         float pulse = 0.5f + 0.5f * (float) Math.sin(timeSec * 2.2f + idx);
         fillPaint.setColor(((int) (16 + pulse * 22) << 24) | 0x9CFF6A);
@@ -2173,7 +2174,7 @@ public class GameView extends View {
         String name = DECOR_SPRITES[d.type];
         float h = Game.D_SPRITE_H[d.type];
         drawShadow(c, d.x, d.y, d.type == Game.D_TREE_BIG ? 36f : (d.type == Game.D_TREE_SMALL ? 26f : 18f));
-        drawSpriteH(c, name, d.x, d.y, h, 1, pix);
+        drawSpriteH(c, name, d.x, d.y, h, 1, spritePix);
     }
 
     private void drawTree(Canvas c, Game.Tree t) {
@@ -2196,7 +2197,7 @@ public class GameView extends View {
             float dir = ((int) (t.x / 13f) & 1) == 0 ? 1f : -1f;
             c.save();
             c.rotate(dir * 82f * k, sx(t.x), sy(t.y));
-            drawSpriteH(c, name, t.x + shake, t.y, h, 1, pix);
+            drawSpriteH(c, name, t.x + shake, t.y, h, 1, spritePix);
             c.restore();
             return;
         }
@@ -2239,7 +2240,7 @@ public class GameView extends View {
         if (b.attackAnim > 0f && (b.type == Game.TOWER || b.type == Game.BRAZIER)) {
             offset = (float) Math.sin(b.attackAnim * 55f) * 1.1f;
         }
-        drawSpriteH(c, name, b.x, b.y + offset, h, 1, pix);
+        drawSpriteH(c, name, b.x, b.y + offset, h, 1, spritePix);
         if (b.hitFlash > 0f) drawSpriteH(c, name, b.x, b.y, h, 1, flashPix);
         if (b.hp < b.maxHp - 0.01f) {
             drawHealthBar(c, b.x, b.y - h - 8f, Math.max(26f, Game.B_SPRITE_W[b.type] * 0.55f), b.hp / b.maxHp);
@@ -2252,7 +2253,7 @@ public class GameView extends View {
         String name = humanSpriteName(h, frame);
         float lunge = h.attackAnim > 0f ? h.facing * h.attackAnim * 24f : 0f;
         drawShadow(c, h.x, h.y, 20f);
-        drawSpriteH(c, name, h.x + lunge, h.y, hWorld, (int) (h.facing < 0 ? -1 : 1), pix);
+        drawSpriteH(c, name, h.x + lunge, h.y, hWorld, (int) (h.facing < 0 ? -1 : 1), spritePix);
         if (h.hitFlash > 0f) drawSpriteH(c, name, h.x + lunge, h.y, hWorld, (int) (h.facing < 0 ? -1 : 1), flashPix);
         if (h.hp < h.maxHp - 0.01f) drawHealthBar(c, h.x, h.y - hWorld - 4f, 20f, h.hp / h.maxHp);
     }
@@ -2296,7 +2297,7 @@ public class GameView extends View {
         float bob = moving ? (float) Math.sin(timeSec * 9f + z.animPhase) * 1.2f : 0f;
         float lunge = z.attackAnim > 0f ? z.facing * z.attackAnim * 26f : 0f;
         drawShadow(c, z.x, z.y, z.type == Game.Z_BRUTE ? 34f : 22f);
-        drawSpriteH(c, name, z.x + lunge, z.y + bob, hWorld, (int) (z.facing < 0 ? -1 : 1), pix);
+        drawSpriteH(c, name, z.x + lunge, z.y + bob, hWorld, (int) (z.facing < 0 ? -1 : 1), spritePix);
         if (z.hitFlash > 0f) drawSpriteH(c, name, z.x + lunge, z.y + bob, hWorld, (int) (z.facing < 0 ? -1 : 1), flashPix);
         if (z.hp < z.maxHp - 0.01f) drawHealthBar(c, z.x, z.y - hWorld - 4f, 20f, z.hp / z.maxHp);
         if (z.level >= 4 && !isFarView()) {
@@ -2317,7 +2318,7 @@ public class GameView extends View {
         boolean moving = a.vx * a.vx + a.vy * a.vy > 0.01f;
         float bob = moving ? (float) Math.sin(timeSec * 8f + a.animT) * 0.8f : 0f;
         drawShadow(c, a.x, a.y, a.radius * 1.5f);
-        drawSpriteH(c, name, a.x, a.y + bob, hWorld, (int) (a.facing < 0 ? -1 : 1), pix);
+        drawSpriteH(c, name, a.x, a.y + bob, hWorld, (int) (a.facing < 0 ? -1 : 1), spritePix);
         if (a.hitFlash > 0f) drawSpriteH(c, name, a.x, a.y + bob, hWorld, (int) (a.facing < 0 ? -1 : 1), flashPix);
         if (a.hp < a.maxHp - 0.01f) drawHealthBar(c, a.x, a.y - hWorld - 4f, 18f, a.hp / a.maxHp);
     }
@@ -2329,7 +2330,7 @@ public class GameView extends View {
             drawShadow(c, s.x, s.y, 42f);
             int facing = (float) Math.cos(s.angle) < 0 ? -1 : 1;
             float bob = (float) Math.sin(timeSec * 2.5f + i) * 1.5f;
-            drawSpriteH(c, "ship", s.x, s.y + bob, 64f, facing, pix);
+            drawSpriteH(c, "ship", s.x, s.y + bob, 64f, facing, spritePix);
         }
     }
 

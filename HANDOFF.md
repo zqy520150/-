@@ -14,7 +14,15 @@
 - 打包：`bash build.sh <versionName> <versionCode>` → `dist/ZombiesAndEmpire-<ver>.apk`（会改写 AndroidManifest 的版本号）。
 - 发布：`bash publish.sh <versionName> <versionCode> "更新说明"` → 自动打包并创建 GitHub Release、上传 APK。
 - 安装包同时复制到手机：`/sdcard/Download/僵尸与帝国-v<ver>.apk` 和 `/sdcard/Download/DSH-Go/僵尸与帝国-v<ver>.apk`（用户直接点开安装）。
-- 最新已发布：**v0.12.1 / versionCode 19**（修复缩放卡顿：中等缩放改为预渲染整图陆地层常驻内存，取消分块缓存切换时的清空重建）。测试 228 项全过。
+- 最新已发布：**v0.13.0 / versionCode 20**（高分辨率生物建模与建筑重做，实体贴图双线性过滤）。测试 228 项全过。
+
+## v0.13.0 已实现（生物建模 + 建筑重做）
+- 新增 `tools/art_hi.py`：高分辨率像素美术生成器（不再用旧的低分辨率字符矩阵 1px/字符）。`C` 画布类 + 通用 `building()`（比例化布局：地基/墙砖缝木纹/屋檐阴影/三角坡顶或茅草顶/瓦片线/门/窗/烟囱）+ 通用人形 `_humanoid()`（腿/躯干/手臂/头/头发/眼睛/帽子/武器）+ `_zombie()`（前伸手臂/破衣/眼/血伤口/露骨）+ 动物。`make_ruins()` 从新建筑压暗去色、锯齿塌顶、裂缝、瓦砾生成废墟。
+- 建筑宽高严格取 `B_SPRITE_W×B_SPRITE_H` 的 2 倍，保持碰撞/贴图宽高比一致（townhall 192×192、tower 112×168 … academy 116×116）。
+- 生物：村民 4 变体×2 帧（48×64）、士兵 5 装备档（stone/spear×2/bronze/iron）×4 变体×2 帧、科研人员 4 时代×2 帧、猎人、僵尸 walker/runner 各 3 变体×2 帧 + brute/spitter 各 3 变体、6 种动物、尸体。
+- GameView：新增 `spritePix`（filterBitmap=true），`drawSpriteH` 的实体绘制（建筑/人类/僵尸/动物/船/树/装饰/墓地/图腾）改用 `spritePix` 平滑缩放；命中闪白 `flashPix` 与砍树白 `whiteTreePix` 保持不变。
+- `make_art.py` 末尾调用 `art_hi.main()`（生成生物/建筑/废墟，覆盖同名 PNG）。素材仍 313 张，体积约 7.4MB。
+- 测试 228 项全过。
 
 ## v0.12.1 已实现（修复缩放卡顿）
 - **问题**：v0.12.0 缩放时 `drawMap` 在 `usingLowLod` 切换时整批 `chunkCache.clear()/lowChunkCache.clear()`，跨 6px/20px 阈值每次都要重建全部可见分块，导致「每次缩放都卡一下」。
@@ -173,6 +181,7 @@ java -cp tests/out com.zqy.zombieempire.GameTest
 - **v0.11.0**：384px 大范围动态海面与河流独立流纹；LOD 延后；山体柱顶不规则山峰+斜坡边；草地去掉树叶纹；村民/士兵 BFS 绕障寻路；村民到达守卫后才报警；士兵目标不抽搐；村民分离与目标占用；测试 228 项全过
 - **v0.12.0**：真实海面（640px 8 帧双层波浪着色器+平滑水深渐变+岸边浪花）、水循环河流与湖泊（高程 Priority-Flood 汇水、树枝状水系、平滑距离场连续弯曲河道、上游细下游宽、流纹沿流向、入海无河岸残留）、整图一条连绵大山脉（512×384 高清山体素材链+羽化边缘+山脚松林+8 子格/格精细碰撞）、低精度分块 LOD 延后到每格 6px 才概览；测试 228 项全过
 - **v0.12.1**：修复缩放卡顿（中等缩放改为预渲染整图陆地层常驻内存，取消分块缓存切换时的清空重建，`smoothTerrainStrip` 分带烘焙、LRU 256、河流动画只在近景逐格绘制）；测试 228 项全过
+- **v0.13.0**：高分辨率生物建模与建筑重做（tools/art_hi.py 比例化建筑/通用人形/僵尸/动物/废墟，实体贴图双线性过滤，建筑宽高比与碰撞一致）；测试 228 项全过
 
 ## 新会话快速开场建议
-直接说：“继续做《僵尸与帝国》，先读 `/root/workspace/zombies-empire/HANDOFF.md`，项目在 `/root/workspace/zombies-empire`，token/签名路径见文档。当前 v0.12.1 已发布，下一步按我新需求改。自动模拟/平衡优化是给你的开发规则，不是游戏功能。”
+直接说：“继续做《僵尸与帝国》，先读 `/root/workspace/zombies-empire/HANDOFF.md`，项目在 `/root/workspace/zombies-empire`，token/签名路径见文档。当前 v0.13.0 已发布，下一步按我新需求改。自动模拟/平衡优化是给你的开发规则，不是游戏功能。”
